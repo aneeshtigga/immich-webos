@@ -2164,6 +2164,12 @@ select {
 .account-pill-row > * + * {
   margin-left: 8px;
 }
+.account-pill-error {
+  margin-left: 12px;
+  padding-right: 10px;
+  font-size: 16px;
+  color: #ff6b6b;
+}
 .pill-item {
   width: 56px;
   height: 56px;
@@ -2365,4 +2371,8 @@ select {
 }
 .picker-server-label {
   color: var(--muted);
+}
+.picker-error {
+  font-size: 2.4vmin;
+  color: #ff6b6b;
 }

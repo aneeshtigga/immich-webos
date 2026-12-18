@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { getActiveProfileId, getProfiles, removeProfile, type StoredProfile } from '../auth/profiles';
 import { activateProfile } from '../auth/store';
-import { validateToken } from '../api/client';
+import { checkToken } from '../api/client';
 import { useRemote } from '../nav/useRemote';
 import { Key } from '../nav/keys';
 import { Icon } from '../components/Icon';
@@ -40,6 +40,7 @@ export function AccountPill({
     return getProfiles().filter((p) => p.id !== activeId);
   });
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
   const items = () =>
@@ -67,16 +68,28 @@ export function AccountPill({
 
   const pick = async (p: StoredProfile) => {
     setBusy(true);
+    setError(null);
+    const prevActiveId = getActiveProfileId();
     activateProfile(p.id);
+    const status = await checkToken();
+    if (status === 'valid') {
+      onProfileChanged();
+      return;
+    }
+    if (status === 'unreachable') {
+      // The server never answered (NAS rebooting, wifi drop): the token is
+      // fine as far as we know, so put the previous account back and keep
+      // this profile for a retry later.
+      if (prevActiveId && prevActiveId !== p.id) activateProfile(prevActiveId);
+      setBusy(false);
+      setError('Server unreachable — try again');
+      return;
+    }
     // A saved session token can be revoked server-side (signed out elsewhere,
     // demo server reset). Drop it and go to Login instead of reloading into an
     // "Invalid user token" timeline.
-    if (!(await validateToken())) {
-      removeProfile(p.id);
-      onAddAccount();
-      return;
-    }
-    onProfileChanged();
+    removeProfile(p.id);
+    onAddAccount();
   };
 
   // Beside the rail card (not the row: collapsed, the row's laid-out width
@@ -117,6 +130,11 @@ export function AccountPill({
           </span>
         </button>
       </div>
+      {error && (
+        <div class="account-pill-error" role="alert">
+          {error}
+        </div>
+      )}
     </div>
   );
 
