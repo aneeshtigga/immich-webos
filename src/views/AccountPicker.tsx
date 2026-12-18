@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { getActiveProfileId, getProfiles, removeProfile, type StoredProfile } from '../auth/profiles';
 import { activateProfile, clearSession } from '../auth/store';
-import { validateToken } from '../api/client';
+import { checkToken } from '../api/client';
 import { useRemote } from '../nav/useRemote';
 import { Key } from '../nav/keys';
 import { exitApp } from '../nav/exit';
@@ -21,6 +21,7 @@ interface Props {
 export function AccountPicker({ onPicked, onAddAccount }: Props) {
   const [profiles, setProfiles] = useState(getProfiles());
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [focused, setFocused] = useState<StoredProfile | null>(null);
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -49,13 +50,22 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
   const pick = async (p: StoredProfile) => {
     if (busyId) return;
     setBusyId(p.id);
+    setError(null);
     activateProfile(p.id);
-    // Token may have been revoked server-side since last launch (signed out
-    // elsewhere, demo reset): drop it and fall through to Login.
-    if (await validateToken()) {
+    const status = await checkToken();
+    if (status === 'valid') {
       onPicked();
       return;
     }
+    if (status === 'unreachable') {
+      // The server never answered (NAS rebooting, wifi drop): keep every saved
+      // account so the user can retry once it's back.
+      setBusyId(null);
+      setError('Server unreachable — try again');
+      return;
+    }
+    // Token may have been revoked server-side since last launch (signed out
+    // elsewhere, demo reset): drop it and fall through to Login.
     removeProfile(p.id);
     clearSession();
     const left = getProfiles();
@@ -107,6 +117,11 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
           <span class="picker-server-label">Server:</span> {focused?.server ?? ''}
         </span>
       </div>
+      {error && (
+        <div class="picker-error" role="alert">
+          {error}
+        </div>
+      )}
     </div>
   );
 }

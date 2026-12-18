@@ -189,14 +189,36 @@ export async function logout(): Promise<void> {
   }
 }
 
-export async function validateToken(): Promise<boolean> {
+export type TokenStatus = 'valid' | 'invalid' | 'unreachable';
+
+// Long enough for a slow NAS, short enough that the account UI isn't left in
+// its busy state while a rebooting server or dropped wifi swallows the request.
+const TOKEN_CHECK_TIMEOUT_MS = 10000;
+
+// Tell a revoked token apart from a server we never got to ask. Callers delete
+// the saved profile on 'invalid', which is irreversible, so only the server
+// explicitly rejecting the token counts: a NAS that is rebooting (or a wifi
+// drop) must never look like a revoked token.
+export async function checkToken(): Promise<TokenStatus> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error('validateToken timed out')),
+      TOKEN_CHECK_TIMEOUT_MS,
+    );
+  });
   try {
-    const r = await jsonReq<{ authStatus: boolean }>('/auth/validateToken', {
-      method: 'POST',
-    });
-    return !!r.authStatus;
-  } catch {
-    return false;
+    const r = await Promise.race([
+      jsonReq<{ authStatus: boolean }>('/auth/validateToken', { method: 'POST' }),
+      expiry,
+    ]);
+    if (r.authStatus === true) return 'valid';
+    return r.authStatus === false ? 'invalid' : 'unreachable';
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return 'invalid';
+    return 'unreachable';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
