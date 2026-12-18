@@ -308,7 +308,7 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
 
   return (
     <div class="wp" ref={homeRef}>
-      <Hero collection={focused} />
+      <Hero collection={focused} paused={!!player} />
       <div class="wp-shelf">
         <h2 class="wp-shelf-title">Choose a source</h2>
         <div class="wp-tiles">
@@ -476,7 +476,7 @@ async function primeHeroes(collections: Collection[]): Promise<void> {
 // framebuffers are decoded at once — the rest of the previews stay as cheap
 // compressed blobs. Rotating swaps the next preview into the hidden layer and
 // crossfades to it.
-function Hero({ collection }: { collection: Collection }) {
+function Hero({ collection, paused }: { collection: Collection; paused: boolean }) {
   const [, force] = useState(0);
   const [idx, setIdx] = useState(0);
   const st = heroState(collection.id);
@@ -505,10 +505,10 @@ function Hero({ collection }: { collection: Collection }) {
 
   // rotate only among ALREADY-loaded previews (advances to the next once it exists)
   useEffect(() => {
-    if (srcs.length < 2) return;
+    if (paused || srcs.length < 2) return;
     const t = window.setInterval(() => setIdx((n) => (n + 1) % srcs.length), 6000);
     return () => window.clearInterval(t);
-  }, [srcs.length]);
+  }, [paused, srcs.length]);
 
   // crossfade to the current preview by loading it into the hidden layer
   const curSrc = srcs[idx] ?? srcs[0] ?? null;

@@ -16,6 +16,7 @@ export interface Asset {
   // the thumbnail/preview endpoints, so callers can skip them.
   thumbhash?: string | null;
   isFavorite?: boolean; // weights the wallpaper shuffle toward favorites
+  originalFileName?: string;
 }
 
 // Pre-columnar Immich (and some proxies) answer /timeline/bucket with a plain
@@ -81,6 +82,7 @@ export function flattenBucket(raw: BucketColumns | LegacyAsset[] | null): Asset[
       livePhotoVideoId: b.livePhotoVideoId?.[i] ?? null,
       thumbhash: b.thumbhash?.[i] ?? null,
       isFavorite: b.isFavorite?.[i] ?? false,
+      originalFileName: b.originalFileName?.[i],
     });
   }
   return out;
