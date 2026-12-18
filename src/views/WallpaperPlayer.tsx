@@ -103,8 +103,12 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   const fadeRaf = useRef(0);
   const [paused, setPaused] = useState(false);
   const [overlay, setOverlay] = useState(true);
+  const overlayRef = useRef(true);
+  overlayRef.current = overlay;
   // when true, d-pad drives the options bar (left/right between buttons, Enter
-  // activates) instead of the photo track. Entered with Up, left with Down/Back.
+  // activates) instead of the photo track. Entered with Up (or Down while the
+  // bar is hidden), left with Down/Back — or Up from a button that has nothing
+  // above it — all of which hide the bar again at once.
   const [focusBar, setFocusBar] = useState(false);
   const focusBarRef = useRef(false);
   focusBarRef.current = focusBar;
@@ -723,12 +727,19 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     poke(); // arm the 8s idle-hide (resets on every subsequent key)
   }, [focusBarBtn, poke]);
 
+  // Clear the screen now, cancelling any pending auto-hide: pressing Down or
+  // Back must make the bar go away, not linger for another HIDE_MS.
+  const hideOverlay = useCallback(() => {
+    window.clearTimeout(hideTimer.current);
+    setOverlay(false);
+  }, []);
+
   const leaveBar = useCallback(() => {
     setFocusBar(false);
-    focusBarRef.current = false; // sync: poke() below reads the ref, not state
+    focusBarRef.current = false; // sync: poke() reads the ref, not state
     (document.activeElement as HTMLElement | null)?.blur();
-    poke();
-  }, [poke]);
+    hideOverlay();
+  }, [hideOverlay]);
 
   const flashPill = useCallback((mode: 'paused' | 'playing') => {
     setPill(mode);
@@ -786,7 +797,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   useEffect(() => () => window.cancelAnimationFrame(fadeRaf.current), []);
 
   // show the overlay briefly at start; afterwards it appears only on interaction
-  // (key / pointer), never on an automatic photo change
+  // (pointer, or a key that asks for the bar), never on an automatic photo change
   useEffect(() => {
     poke();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -796,15 +807,17 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const code = e.keyCode;
-      poke();
       const dir = dirFromKey(code);
 
       // options bar has focus. Two rows: the bottom button row, and the genre
       // popover ABOVE the music button. Up from the music button climbs into the
-      // genres; Down drops back; Down again (from the bottom row) exits the bar.
+      // genres; Down drops back; Down/Back from the bottom row exits the bar.
       if (focusBarRef.current) {
         const active = document.activeElement as HTMLElement | null;
         const inGenres = !!active?.closest('.wp-genres');
+        // Any key that keeps the bar open resets its idle countdown; the ones
+        // that leave (below) cancel it again.
+        poke();
         if (inGenres) {
           if (dir === 'left') {
             e.preventDefault();
@@ -829,9 +842,10 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
           focusBarBtn(1);
         } else if (dir === 'up') {
           // on any music control (toggle or next-station) with the genre popover
-          // open: climb into it
+          // open: climb into it; from any other button Up exits the bar
           e.preventDefault();
           if (active?.closest('.wp-music') && genreBtns().length) focusGenreBtn(1);
+          else leaveBar();
         } else if (dir === 'down' || isBack(code)) {
           e.preventDefault();
           leaveBar();
@@ -842,6 +856,8 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         return;
       }
 
+      // Clean slideshow: keys act on the photo and leave the screen clear. The
+      // bar only comes up when asked for.
       if (isBack(code)) {
         e.preventDefault();
         onExit();
@@ -850,11 +866,19 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
       if (dir === 'up') {
         e.preventDefault();
         enterBar(); // raise + focus the options bar
+      } else if (dir === 'down') {
+        e.preventDefault();
+        // bar up but unfocused (start of the show, pointer hover): dismiss it;
+        // hidden: raise + focus it
+        if (overlayRef.current) hideOverlay();
+        else enterBar();
       } else if (dir === 'left') {
         e.preventDefault();
+        hideOverlay();
         advance(-1, true); // follows through once the previous frame loads
       } else if (dir === 'right') {
         e.preventDefault();
+        hideOverlay();
         advance(1, true); // follows through once the next frame loads
       } else if (code === Key.Enter || code === Key.PlayPause) {
         e.preventDefault();
@@ -867,7 +891,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [advance, onExit, poke, flashPill, enterBar, leaveBar, focusBarBtn, focusGenreBtn, focusMusicBtn]);
+  }, [advance, onExit, poke, flashPill, enterBar, leaveBar, hideOverlay, focusBarBtn, focusGenreBtn, focusMusicBtn]);
 
   if (!asset) return null;
 
@@ -947,14 +971,17 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         </div>
       )}
 
+      {/* feedback pill: outside the auto-hiding bar, so play/pause still shows
+          on a clean screen */}
+      {pill !== 'none' && (
+        <span class="wp-player-pill">
+          <Icon name={pill === 'paused' ? 'pause' : 'play'} size={22} />
+          {pill === 'paused' ? 'Paused' : 'Playing'}
+        </span>
+      )}
+
       <div class="wp-player-ui">
         <div class={'wp-player-top' + (focusBar ? ' bar-focus' : '')} ref={barRef}>
-          {pill !== 'none' && (
-            <span class="wp-player-pill">
-              <Icon name={pill === 'paused' ? 'pause' : 'play'} size={22} />
-              {pill === 'paused' ? 'Paused' : 'Playing'}
-            </span>
-          )}
           {mode === 'photos' && <div
             class="wp-music"
             onFocus={() => setMusicFocus(true)}

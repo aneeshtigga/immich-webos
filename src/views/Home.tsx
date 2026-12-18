@@ -521,7 +521,7 @@ export function Home({ onLogout }: { onLogout: () => void }) {
           ) : route === 'search' ? (
             <Search onOpen={openViewer} />
           ) : route === 'wallpaper' ? (
-            <Wallpaper backRef={wallpaperBack} onFullscreen={setWpFullscreen} />
+            <Wallpaper backRef={wallpaperBack} onFullscreen={setWpFullscreen} onOpenSidebar={openSidebarFocusActive} />
           ) : (
             <Albums
               order={sort.albums}
