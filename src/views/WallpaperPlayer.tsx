@@ -8,6 +8,12 @@ import { fetchStations, Station } from '../api/radio';
 import { keepAwake } from '../api/screensaver';
 import { Icon } from '../components/Icon';
 import { aimAtFaces } from './faceCrop';
+import {
+  WALLPAPER_BRIGHTNESS_LEVELS,
+  WALLPAPER_IDLE_DIM_MINUTES,
+  getWallpaperBrightness,
+  setWallpaperBrightness,
+} from './wallpaperDim';
 
 interface Props {
   assets: Asset[];
@@ -112,8 +118,10 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   // true while d-pad focus sits on the music button or one of its genre pills;
   // gates the genre popover so it only shows when the music control is focused
   const [musicFocus, setMusicFocus] = useState(false);
-  // transient play/pause feedback pill, shown briefly on each toggle
-  const [pill, setPill] = useState<'none' | 'paused' | 'playing'>('none');
+  // transient play/pause/brightness feedback pill, shown briefly on each toggle
+  const [pill, setPill] = useState<'none' | 'paused' | 'playing' | 'brightness'>('none');
+  // wallpaper brightness preset (OLED dimming), persisted across sessions
+  const [brightness, setBrightness] = useState(getWallpaperBrightness);
   const pillTimer = useRef<number | undefined>(undefined);
   // caption (place + date) committed together so a switch animates it ONCE.
   // Date is on the asset immediately but the place is reverse-geocoded async;
@@ -147,6 +155,37 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   // hold off the TV screen saver for as long as the player is open (no-op off
   // webOS); cleanup releases it so the saver resumes on the timeline
   useEffect(() => keepAwake(), []);
+
+  // Idle auto-dim: after WALLPAPER_IDLE_DIM_MINUTES without input, settle the
+  // wallpaper into its low-power OLED frame; any key or pointer activity wakes
+  // it right back up.
+  const [idleDimmed, setIdleDimmed] = useState(false);
+  const idleTimer = useRef<number | undefined>(undefined);
+  const armIdleDim = useCallback(() => {
+    window.clearTimeout(idleTimer.current);
+    setIdleDimmed(false);
+    idleTimer.current = window.setTimeout(
+      () => setIdleDimmed(true),
+      WALLPAPER_IDLE_DIM_MINUTES * 60_000,
+    );
+  }, []);
+
+  useEffect(() => {
+    armIdleDim();
+    window.addEventListener('keydown', armIdleDim);
+    window.addEventListener('mousemove', armIdleDim);
+    window.addEventListener('pointerdown', armIdleDim);
+    return () => {
+      window.clearTimeout(idleTimer.current);
+      window.removeEventListener('keydown', armIdleDim);
+      window.removeEventListener('mousemove', armIdleDim);
+      window.removeEventListener('pointerdown', armIdleDim);
+    };
+  }, [armIdleDim]);
+
+  // A wallpaper already on the lowest 30% preset still steps down to 20%, so
+  // going idle is always visible.
+  const effectiveBrightness = idleDimmed ? (brightness > 30 ? 30 : 20) : brightness;
 
   const keyRef = useRef(0);
   // off-screen full-screen container used to lay out + raster a decoded still at
@@ -730,11 +769,23 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     poke();
   }, [poke]);
 
-  const flashPill = useCallback((mode: 'paused' | 'playing') => {
+  const flashPill = useCallback((mode: 'paused' | 'playing' | 'brightness') => {
     setPill(mode);
     window.clearTimeout(pillTimer.current);
     pillTimer.current = window.setTimeout(() => setPill('none'), 1400);
   }, []);
+
+  // Step 100 -> 75 -> 50 -> 30 -> 100 and persist, so the next session opens dimmed.
+  const cycleBrightness = useCallback(() => {
+    const next =
+      WALLPAPER_BRIGHTNESS_LEVELS[
+        (WALLPAPER_BRIGHTNESS_LEVELS.indexOf(brightness) + 1) % WALLPAPER_BRIGHTNESS_LEVELS.length
+      ];
+    setWallpaperBrightness(next);
+    setBrightness(next);
+    flashPill('brightness');
+    poke();
+  }, [brightness, flashPill, poke]);
 
   // --- background music ---
   const loadGenre = useCallback(async (tag: string) => {
@@ -933,6 +984,15 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         );
       })}
 
+      {/* OLED-safe dimmer: a plain black layer, never a CSS brightness filter (a
+          filter on the <video> breaks webOS's hardware hole-punch plane). Keep it
+          after both frames in the DOM — at z 2 it only beats the outgoing layer
+          by tree order. */}
+      <div
+        class={'wp-dimmer' + (idleDimmed ? ' wp-dimmer--idle' : '')}
+        style={{ opacity: (100 - effectiveBrightness) / 100 }}
+      />
+
       {buffering && (
         <div class="wp-player-spin">
           <div class="fs-spinner" />
@@ -951,8 +1011,8 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         <div class={'wp-player-top' + (focusBar ? ' bar-focus' : '')} ref={barRef}>
           {pill !== 'none' && (
             <span class="wp-player-pill">
-              <Icon name={pill === 'paused' ? 'pause' : 'play'} size={22} />
-              {pill === 'paused' ? 'Paused' : 'Playing'}
+              <Icon name={pill === 'paused' ? 'pause' : pill === 'playing' ? 'play' : 'brightness'} size={22} />
+              {pill === 'paused' ? 'Paused' : pill === 'playing' ? 'Playing' : `Brightness ${brightness}%`}
             </span>
           )}
           {mode === 'photos' && <div
@@ -1010,6 +1070,14 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
             title="Shuffle"
           >
             <Icon name="shuffle" size={22} />
+          </button>
+          <button
+            class={'wp-icon-btn wp-brightness' + (brightness < 100 ? ' active' : '')}
+            onClick={cycleBrightness}
+            title="Wallpaper brightness"
+          >
+            <Icon name="brightness" size={22} />
+            <span>{brightness}%</span>
           </button>
         </div>
         {mode === 'photos' && <audio

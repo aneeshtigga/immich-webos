@@ -1976,6 +1976,24 @@ select {
   height: 100%;
   object-fit: cover;
 }
+/* Wallpaper brightness dimmer: above the crossfade layers (z 1/2), below the
+   z 3 spinner / caption / options bar. */
+.wp-dimmer {
+  position: absolute;
+  /* longhand offsets, NOT `inset`: webOS 6.x is Chromium 79 (see .wp-frame) */
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  background: #000;
+  pointer-events: none;
+  transition: opacity 260ms ease;
+}
+/* idle auto-dim settles in slowly; the base 260ms above is the wake-up */
+.wp-dimmer--idle {
+  transition: opacity 1.5s ease;
+}
 .wp-player-spin {
   position: absolute;
   inset: 0;
@@ -2079,6 +2097,14 @@ select {
 .wp-icon-btn.active {
   color: #0a0a0a;
   background: var(--accent);
+}
+/* brightness control: sun icon + current level, wider than a round icon button */
+.wp-icon-btn.wp-brightness {
+  width: auto;
+  gap: 4px;
+  padding: 0 12px;
+  font-size: 14px;
+  white-space: nowrap;
 }
 /* speed selector, top-right */
 .wp-speed {
