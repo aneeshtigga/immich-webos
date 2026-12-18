@@ -26,6 +26,7 @@ interface Props {
 type Quality = 'transcoded' | 'original';
 const SEEK_STEP = 10; // seconds
 const HIDE_MS = 5000;
+const BAR_IDLE_MS = 8000; // hide the focused bar after this long with no input
 const ZOOM_STEP = 1.2; // scale multiplier per scroll-wheel tick
 const MAX_ZOOM = 6;
 const PAN_KEY_STEP = 120; // px the d-pad nudges a zoomed photo
@@ -53,8 +54,9 @@ function clampPan(x: number, y: number, z: number): { x: number; y: number } {
 // reappears when paused or on any remote activity. A top-right button switches
 // between the transcoded stream and the original file, preserving position.
 //
-// On-screen buttons are clickable with the LG magic-remote pointer; the d-pad
-// keeps fixed media semantics rather than moving focus between buttons.
+// On-screen buttons are clickable with the LG magic-remote pointer; d-pad Up
+// raises and focuses the top action bar (Left/Right walk, Enter clicks,
+// Down/Back exit back to media controls). While zoomed, arrows pan instead.
 export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
   const [i, setI] = useState(index);
   const [imgSrc, setImgSrc] = useState<string | null>(null);
@@ -70,6 +72,11 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
   // show). Read once at open; nav/back still work via the remote regardless.
   const overlayHidden = useRef(getOverlayHidden()).current;
   const [overlay, setOverlay] = useState(!overlayHidden);
+  // true while d-pad focus sits on the top action bar (left/right between
+  // buttons, Enter activates) instead of media controls. Entered with Up, left
+  // with Down/Back. A ref, not state: nothing in the render depends on it.
+  const focusBarRef = useRef(false);
+  const barRef = useRef<HTMLDivElement>(null);
   const [videoErr, setVideoErr] = useState(false);
   const [buffering, setBuffering] = useState(false);
   // Live Photo: motionOn keeps the clip mounted; motionVisible drives its
@@ -164,22 +171,82 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
     }
   }, [i, assets.length, onNearEnd]);
 
+  const blurBar = useCallback(() => {
+    if (barRef.current?.contains(document.activeElement)) {
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
+  }, []);
+
   // ---- overlay auto-hide ----
   const poke = useCallback(
     (forceShow = true) => {
+      window.clearTimeout(hideTimer.current);
+      if (focusBarRef.current) {
+        // Always show the bar while toolbar focus is active (even in
+        // overlay-hidden mode) and drop focus after a longer idle window.
+        setOverlay(true);
+        hideTimer.current = window.setTimeout(() => {
+          focusBarRef.current = false;
+          blurBar();
+          setOverlay(false);
+        }, BAR_IDLE_MS);
+        return;
+      }
       // Overlay-hidden mode: keep it hidden, never show or arm the timer.
       if (overlayHidden) {
         setOverlay(false);
         return;
       }
       if (forceShow) setOverlay(true);
-      window.clearTimeout(hideTimer.current);
       // auto-hide after inactivity for both photos and videos; any interaction
-      // (pointer move, key, seek) re-shows it and restarts the countdown.
-      hideTimer.current = window.setTimeout(() => setOverlay(false), HIDE_MS);
+      // (pointer move, key, seek) re-shows it and restarts the countdown. A
+      // pointer-clicked button keeps DOM focus, so blur it with the overlay or
+      // a later Enter would click a button nobody can see.
+      hideTimer.current = window.setTimeout(() => {
+        blurBar();
+        setOverlay(false);
+      }, HIDE_MS);
     },
-    [overlayHidden],
+    [overlayHidden, blurBar],
   );
+
+  // Walk a live list of top-bar buttons, wrapping at both ends, moving focus by `delta`.
+  const walk = (btns: HTMLButtonElement[], delta: number) => {
+    if (!btns.length) return;
+    const cur = btns.indexOf(document.activeElement as HTMLButtonElement);
+    const next = cur < 0 ? 0 : (cur + delta + btns.length) % btns.length;
+    btns[next].focus();
+  };
+  const barBtns = () =>
+    Array.from(barRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? []);
+  const focusBarBtn = useCallback((delta: number) => walk(barBtns(), delta), []);
+
+  const enterBar = useCallback(() => {
+    focusBarRef.current = true; // sync: poke() below arms the focused-idle timer
+    setOverlay(true);
+    // focus the first action button on the right after the overlay has painted
+    requestAnimationFrame(() => {
+      if (!focusBarRef.current) return;
+      const firstRight = barRef.current?.querySelector<HTMLButtonElement>('.fs-top-right button');
+      if (firstRight) firstRight.focus();
+      else focusBarBtn(1);
+    });
+    poke(true);
+  }, [focusBarBtn, poke]);
+
+  const leaveBar = useCallback(() => {
+    focusBarRef.current = false;
+    blurBar();
+    // hide now instead of poking the overlay back up for another HIDE_MS
+    window.clearTimeout(hideTimer.current);
+    setOverlay(false);
+  }, [blurBar]);
+
+  const closeViewer = useCallback(() => {
+    focusBarRef.current = false;
+    blurBar();
+    onClose(i);
+  }, [blurBar, onClose, i]);
 
   useEffect(() => {
     poke(true);
@@ -368,18 +435,22 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
     setVideoErr(false);
   }, []);
 
-  // reset zoom when the photo changes
+  // reset zoom (and drop toolbar focus if asset changed) when the photo changes
   useEffect(() => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-  }, [asset?.id]);
+    if (focusBarRef.current) leaveBar();
+  }, [asset?.id, leaveBar]);
+
+  useEffect(() => () => blurBar(), [blurBar]);
 
   const zoomBy = useCallback((inward: boolean) => {
     const z = zoomRef.current;
     const next = Math.min(MAX_ZOOM, Math.max(1, inward ? z * ZOOM_STEP : z / ZOOM_STEP));
+    if (next > 1 && focusBarRef.current) leaveBar();
     setZoom(next);
     setPan((p) => (next <= 1.001 ? { x: 0, y: 0 } : clampPan(p.x, p.y, next)));
-  }, []);
+  }, [leaveBar]);
 
   // Scroll wheel (LG magic remote / mouse) zooms the still. Photos only.
   const onWheel = useCallback(
@@ -421,7 +492,7 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
     (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
   }, []);
 
-  // ---- key handling: fixed media semantics ----
+  // ---- key handling: fixed media semantics, plus d-pad focus on the top bar ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const code = e.keyCode;
@@ -429,11 +500,43 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
 
       if (isBack(code)) {
         e.preventDefault();
-        onClose(i);
+        if (focusBarRef.current) {
+          leaveBar();
+          return;
+        }
+        closeViewer();
         return;
       }
 
       const dir = dirFromKey(code);
+
+      if (focusBarRef.current) {
+        if (dir === 'left') {
+          e.preventDefault();
+          focusBarBtn(-1);
+        } else if (dir === 'right') {
+          e.preventDefault();
+          focusBarBtn(1);
+        } else if (dir === 'down') {
+          e.preventDefault();
+          leaveBar();
+        } else if (code === Key.Enter) {
+          e.preventDefault();
+          const active = document.activeElement as HTMLElement | null;
+          if (active && barRef.current?.contains(active)) {
+            active.click();
+          } else {
+            focusBarBtn(1);
+          }
+        }
+        return;
+      }
+
+      if (dir === 'up' && zoomRef.current <= 1) {
+        e.preventDefault();
+        enterBar();
+        return;
+      }
 
       if (isVideo) {
         if (code === Key.Enter || code === Key.PlayPause) {
@@ -495,7 +598,7 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVideo, paused, go, seek, togglePlay, poke, onClose, livePhotoId, toggleLivePlay]);
+  }, [isVideo, paused, go, seek, togglePlay, poke, closeViewer, livePhotoId, toggleLivePlay, enterBar, leaveBar, focusBarBtn]);
 
   if (!asset) return null;
 
@@ -671,10 +774,10 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
       {/* overlay UI */}
       <div class="fs-ui">
         {/* top bar */}
-        <div class="fs-top">
+        <div class="fs-top" ref={barRef}>
           {/* hide Back while zoomed so the d-pad/pointer drive the zoom */}
           {zoom === 1 && (
-            <button class="fs-btn" onClick={() => onClose(i)} title="Back to grid">
+            <button class="fs-btn" onClick={closeViewer} title="Back to grid">
               <Icon name="back" size={28} />
               <span>Back</span>
             </button>
