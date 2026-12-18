@@ -204,12 +204,16 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
 
   // After a slide that ran past the center copy, recenter pos into [0,n) with no
   // animation (the copies are identical, so it's invisible) — seamless loop.
-  const onTrackTransitionEnd = useCallback(() => {
-    if (n && (pos < 0 || pos >= n)) {
-      skipAnim.current = true;
-      setPos(realIndex);
-    }
-  }, [pos, n, realIndex]);
+  const onTrackTransitionEnd = useCallback(
+    (e: TransitionEvent) => {
+      if (e.target !== trackRef.current) return; // a tile's own transition bubbling up
+      if (n && (pos < 0 || pos >= n)) {
+        skipAnim.current = true;
+        setPos(realIndex);
+      }
+    },
+    [pos, n, realIndex],
+  );
 
   // left/right slide the strip by one (continuous; recenter keeps it looping)
   const rotate = useCallback((delta: number) => setPos((p) => p + delta), []);
@@ -412,16 +416,43 @@ async function albumImages(albumId: string): Promise<Asset[]> {
 // Random candidate pool per collection. Timeline sources use a single
 // type-filtered metadata search (fast even for sparse types); album sources
 // sample the album's own images. Fetched once and cached per collection id.
-const poolCache = new Map<string, Promise<Asset[]>>();
-function collectionPool(c: Collection): Promise<Asset[]> {
+const poolCache = new Map<string, Promise<Asset[] | null>>();
+
+// A search that never settles (stalled connection) or that the server refuses
+// would leave that collection with no hero previews for the whole session, so
+// it is bounded, and a failed one is NOT cached: the next fill retries.
+const POOL_SEARCH_TIMEOUT = 10000;
+
+function withinTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('pool search timed out')), ms);
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+function collectionPool(c: Collection): Promise<Asset[] | null> {
   let p = poolCache.get(c.id);
   if (!p) {
-    const source = c.albumId ? albumImages(c.albumId) : searchByType(c.type);
+    const source = c.albumId
+      ? albumImages(c.albumId)
+      : withinTimeout(searchByType(c.type), POOL_SEARCH_TIMEOUT);
     p = source
       // skip assets with no generated thumbnail — they 404 on the preview endpoint
       .then((list) => pickRandom(list.filter((a) => a.thumbhash), list.length))
-      .catch(() => []);
+      .catch(() => null);
     poolCache.set(c.id, p);
+    void p.then((pool) => {
+      if (!pool) poolCache.delete(c.id);
+    });
   }
   return p;
 }
@@ -448,7 +479,10 @@ async function fillHero(c: Collection, max: number): Promise<void> {
   if (st.loading || st.loaded.length >= max) return;
   st.loading = true;
   try {
-    if (!st.pool) st.pool = await collectionPool(c);
+    if (!st.pool) {
+      st.pool = await collectionPool(c);
+      if (!st.pool) return; // search failed — a later fill retries
+    }
     while (st.loaded.length < max && st.cursor < st.pool.length) {
       const a = st.pool[st.cursor++];
       try {
@@ -478,11 +512,25 @@ async function primeHeroes(collections: Collection[]): Promise<void> {
 // crossfades to it.
 function Hero({ collection }: { collection: Collection }) {
   const [, force] = useState(0);
-  const [idx, setIdx] = useState(0);
+  // Key idx synchronously on collection.id so switching collections never renders
+  // one frame at the previous collection's idx and then snaps back to 0.
+  const [idxState, setIdxState] = useState(() => ({ id: collection.id, idx: 0 }));
+  const idx = idxState.id === collection.id ? idxState.idx : 0;
+  const setIdx = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      setIdxState((prev) => {
+        const cur = prev.id === collection.id ? prev.idx : 0;
+        return { id: collection.id, idx: typeof next === 'function' ? next(cur) : next };
+      });
+    },
+    [collection.id],
+  );
   const st = heroState(collection.id);
   const srcs = st.loaded;
 
   const [layers, setLayers] = useState<{ a: HeroPreview | null; b: HeroPreview | null }>({ a: null, b: null });
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
   const [showA, setShowA] = useState(true);
   const showARef = useRef(true);
 
@@ -500,28 +548,35 @@ function Hero({ collection }: { collection: Collection }) {
     void fillHero(collection, HERO_MAX);
   }, [collection]);
 
-  // start each visit from the first cached preview of the focused collection
-  useEffect(() => setIdx(0), [collection.id]);
-
   // rotate only among ALREADY-loaded previews (advances to the next once it exists)
   useEffect(() => {
     if (srcs.length < 2) return;
     const t = window.setInterval(() => setIdx((n) => (n + 1) % srcs.length), 6000);
     return () => window.clearInterval(t);
-  }, [srcs.length]);
+  }, [srcs.length, setIdx]);
 
   // crossfade to the current preview by loading it into the hidden layer
   const curSrc = srcs[idx] ?? srcs[0] ?? null;
   useEffect(() => {
     if (!curSrc) return;
+    const visible = showARef.current ? layersRef.current.a : layersRef.current.b;
+    if (visible?.url === curSrc.url) return;
     const toA = !showARef.current; // reveal via the currently-hidden layer
-    setLayers((prev) => (toA ? { a: curSrc, b: prev.b } : { a: prev.a, b: curSrc }));
+    const next = toA
+      ? { a: curSrc, b: layersRef.current.b }
+      : { a: layersRef.current.a, b: curSrc };
+    layersRef.current = next;
     showARef.current = toA;
+    setLayers(next);
     setShowA(toA);
   }, [curSrc?.url]);
 
   // aim each layer's cover crop at faces once it has decoded (natural size known)
-  const aim = (e: Event, p: HeroPreview) => void aimAtFaces(e.currentTarget as HTMLImageElement, p.id);
+  const aim = (e: Event, p: HeroPreview) => {
+    const el = e.currentTarget as HTMLImageElement;
+    if (el.getAttribute('src') !== p.url) return; // the layer moved on while this one loaded
+    void aimAtFaces(el, p.id);
+  };
 
   return (
     <div class="wp-hero">
