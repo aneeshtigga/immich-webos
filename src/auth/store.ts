@@ -8,6 +8,7 @@ import {
   getProfile,
   saveProfileForLogin,
   setActiveProfile,
+  updateProfileUser,
 } from './profiles';
 
 const SERVER_KEY = 'immich.server';
@@ -43,6 +44,11 @@ export interface SessionUser {
   userId: string;
   name: string;
   email: string;
+  // Avatar fields from /api/users/me. Optional because sessions saved by older
+  // builds carry only the three above until they are refreshed.
+  avatarColor?: string;
+  profileImagePath?: string;
+  profileChangedAt?: string;
 }
 
 export function getServer(): string {
@@ -57,13 +63,16 @@ export function getAuthKind(): AuthKind {
   return getActiveProfile()?.authKind || (localStorage.getItem(KIND_KEY) === 'apikey' ? 'apikey' : 'session');
 }
 
+export function authHeadersFor(token: string | null, authKind: AuthKind): Record<string, string> {
+  if (!token) return {};
+  return authKind === 'apikey'
+    ? { 'x-api-key': token }
+    : { Authorization: `Bearer ${token}` };
+}
+
 // Auth as request headers (JSON + binary blob fetches that can set headers).
 export function getAuthHeaders(): Record<string, string> {
-  const t = getToken();
-  if (!t) return {};
-  return getAuthKind() === 'apikey'
-    ? { 'x-api-key': t }
-    : { Authorization: `Bearer ${t}` };
+  return authHeadersFor(getToken(), getAuthKind());
 }
 
 // Auth as a query param, for direct <video>/<img> src that can't set headers.
@@ -82,6 +91,18 @@ export function getUser(): SessionUser | null {
 
 export function isLoggedIn(): boolean {
   return !!getToken();
+}
+
+// Merge freshly fetched /users/me fields into the active session and the saved
+// profile it belongs to, so both the sidebar and the account switcher see them.
+export function updateSessionUser(patch: Partial<SessionUser>): SessionUser | null {
+  const current = getUser();
+  if (!current) return null;
+  const user: SessionUser = { ...current, ...patch };
+  const profile = getActiveProfile();
+  if (profile) updateProfileUser(profile.id, user);
+  localStorage.setItem(USER_KEY, JSON.stringify(user));
+  return user;
 }
 
 export function applyRuntimeSession(

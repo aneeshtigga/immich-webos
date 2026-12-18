@@ -8,6 +8,13 @@ import { fetchStations, Station } from '../api/radio';
 import { keepAwake } from '../api/screensaver';
 import { Icon } from '../components/Icon';
 import { aimAtFaces } from './faceCrop';
+import {
+  WALLPAPER_INTERVALS,
+  getWallpaperIntervalMs,
+  setWallpaperIntervalMs,
+  getWallpaperFit,
+  getWallpaperQuality,
+} from '../settings';
 
 interface Props {
   assets: Asset[];
@@ -28,13 +35,6 @@ interface Props {
 const HIDE_MS = 3000;
 const BAR_IDLE_MS = 8000; // hide the focused bar after this long with no input
 const CAPTION_DELAY_MS = 1000; // location/date animate in this long after a transition
-const SPEEDS = [
-  { label: '10s', ms: 10000 },
-  { label: '30s', ms: 30000 },
-  { label: '5m', ms: 300000 },
-  { label: '10m', ms: 600000 },
-];
-const DEFAULT_MS = SPEEDS[1].ms; // dwell per still (30s)
 const GENRES = [
   { label: 'Ambient', tag: 'ambient' },
   { label: 'Lofi', tag: 'lofi' },
@@ -75,6 +75,8 @@ interface Frame {
 // frame. Loops forever. Owns its own key listener; the shell disables its
 // remote handler while this is up.
 export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, onShuffleChange }: Props) {
+  const wallpaperFit = useMemo(() => getWallpaperFit(), []);
+  const wallpaperQuality = useMemo(() => getWallpaperQuality(), []);
   const [i, setI] = useState(0);
   // Play order: `order` is a permutation of indices into assetsProp; `assets`
   // (used everywhere below) is the sequenced list the show walks. Sequential
@@ -130,8 +132,8 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   // actually loaded and been revealed — never over a still-loading frame.
   const [shownAsset, setShownAsset] = useState<Asset | null>(null);
   // slideshow speed for stills (videos advance on their own end)
-  const [intervalMs, setIntervalMs] = useState(DEFAULT_MS);
-  const intervalRef = useRef(DEFAULT_MS);
+  const [intervalMs, setIntervalMs] = useState(getWallpaperIntervalMs);
+  const intervalRef = useRef(intervalMs);
   intervalRef.current = intervalMs;
   // background music (Radio Browser internet-radio streams)
   const [musicOn, setMusicOn] = useState(false);
@@ -219,12 +221,13 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
       if (!stage) return res();
       img.style.width = '100%';
       img.style.height = '100%';
-      img.style.objectFit = 'cover';
+      img.style.objectFit = wallpaperFit;
+      if (wallpaperFit === 'contain') img.style.objectPosition = '50% 50%';
       if (img.parentElement !== stage) stage.appendChild(img);
       void img.offsetWidth; // force synchronous layout at full-screen size
       requestAnimationFrame(() => requestAnimationFrame(() => res()));
     });
-  }, []);
+  }, [wallpaperFit]);
 
   // Load one item into the cache. Stills: fetch original (HEIC/RAW fall back to
   // the preview JPEG), ready once the blob resolves. Videos: a hidden <video>
@@ -243,6 +246,8 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         // any interleaved video muted (there shouldn't be one, but stay safe)
         el.muted = mode !== 'videos';
         el.playsInline = true;
+        el.style.objectFit = wallpaperFit;
+        el.style.objectPosition = '50% 50%';
         // only metadata while it's a lookahead/behind; promoted to 'auto' when
         // it becomes the current clip (keeps at most one clip fully buffering).
         el.preload = 'metadata';
@@ -280,8 +285,9 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
             .then((o) => o !== 1)
             .catch(() => false); // unreachable info: keep today's behaviour
         }
+        const usePreview = wallpaperQuality === 'preview' || bakeRotation;
         const src = await loadBlobUrl(
-          bakeRotation ? thumbnailUrl(a.id, 'preview') : originalUrl(a.id),
+          usePreview ? thumbnailUrl(a.id, 'preview') : originalUrl(a.id),
         );
         // Build and fully DECODE the actual <img> element before caching, then
         // reuse THAT element on screen (mounted via ref, like videos). A still
@@ -295,7 +301,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
           revoke(src); // undecodable original (e.g. HEIC/RAW) — drop it, try preview
           throw decodeErr;
         }
-        await aimAtFaces(img, a.id); // aim the cover crop BEFORE the stage raster
+        if (wallpaperFit === 'cover') await aimAtFaces(img, a.id); // aim cover crop BEFORE stage raster
         await fitOnStage(img); // lay out + raster at full-screen before it's eligible
         const e: Cached = { src, isVideo: false, blob: true, ready: true, decoded: true, img };
         cache.current.set(idx, e);
@@ -304,7 +310,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         try {
           const src = await loadBlobUrl(thumbnailUrl(a.id, 'preview'));
           const img = await decodeStill(src); // preview is always a browser-decodable JPEG
-          await aimAtFaces(img, a.id);
+          if (wallpaperFit === 'cover') await aimAtFaces(img, a.id);
           await fitOnStage(img);
           const e: Cached = { src, isVideo: false, blob: true, ready: true, decoded: true, img };
           cache.current.set(idx, e);
@@ -314,7 +320,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         }
       }
     },
-    [assets, bump, fitOnStage, mode, playEl],
+    [assets, bump, fitOnStage, mode, playEl, wallpaperFit, wallpaperQuality],
   );
 
   // Pre-download ~PREBUFFER_S of a NEIGHBOUR video, then back off so it doesn't
@@ -993,11 +999,15 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
           </div>}
           {mode === 'photos' && (
             <div class="wp-speed">
-              {SPEEDS.map((s) => (
+              {WALLPAPER_INTERVALS.map((s) => (
                 <button
                   key={s.ms}
                   class={'wp-speed-btn' + (s.ms === intervalMs ? ' active' : '')}
-                  onClick={() => { setIntervalMs(s.ms); poke(); }}
+                  onClick={() => {
+                    setIntervalMs(s.ms);
+                    setWallpaperIntervalMs(s.ms);
+                    poke();
+                  }}
                 >
                   {s.label}
                 </button>

@@ -16,12 +16,16 @@ import { getAuthHeaders } from '../auth/store';
 // finish on its own, but the promise still settles and the slot is freed.
 const canAbort = typeof AbortController !== 'undefined';
 
-export function authedBlobUrl(url: string, timeoutMs = 20000): Promise<string> {
+export function authedBlobUrl(
+  url: string,
+  headers: Record<string, string> = getAuthHeaders(),
+  timeoutMs = 20000,
+): Promise<string> {
   const ctrl = canAbort ? new AbortController() : null;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const load = (async () => {
-    const init: RequestInit = { headers: getAuthHeaders() };
+    const init: RequestInit = { headers };
     // Aborting also cancels an in-progress body read, so a stall during
     // .blob() (headers arrived, bytes never finish) is covered too.
     if (ctrl) init.signal = ctrl.signal;

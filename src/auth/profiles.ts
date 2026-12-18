@@ -68,6 +68,15 @@ export function setActiveProfile(id: string): StoredProfile | null {
   return profile;
 }
 
+export function updateProfileUser(id: string, user: SessionUser): void {
+  const profiles = getProfiles();
+  if (!profiles.some((profile) => profile.id === id)) return;
+  localStorage.setItem(
+    PROFILES_KEY,
+    JSON.stringify(profiles.map((profile) => (profile.id === id ? { ...profile, user } : profile))),
+  );
+}
+
 export function removeProfile(id: string): boolean {
   const profiles = getProfiles();
   const next = profiles.filter((profile) => profile.id !== id);
