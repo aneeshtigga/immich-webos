@@ -3,6 +3,7 @@ import { BucketColumns } from './client';
 // Flattened single-asset model derived from a columnar bucket response.
 export interface Asset {
   id: string;
+  ownerId?: string;
   isImage: boolean;
   isVideo: boolean;
   duration: number | string | null;
@@ -23,6 +24,7 @@ export interface Asset {
 // BucketColumns so the columnar path below is the only one that matters.
 interface LegacyAsset {
   id: string;
+  ownerId?: string;
   type?: string;
   duration?: number | string | null;
   fileCreatedAt?: string;
@@ -37,6 +39,7 @@ function columnsFromList(list: LegacyAsset[]): BucketColumns {
   const h = (a: LegacyAsset) => a.exifInfo?.exifImageHeight ?? 0;
   return {
     id: list.map((a) => a.id),
+    ownerId: list.some((a) => a.ownerId) ? list.map((a) => a.ownerId ?? '') : undefined,
     ratio: list.map((a) => (w(a) && h(a) ? w(a) / h(a) : 1)),
     isImage: list.map((a) => a.type !== 'VIDEO'),
     isFavorite: list.map((a) => !!a.isFavorite),
@@ -73,6 +76,7 @@ export function flattenBucket(raw: BucketColumns | LegacyAsset[] | null): Asset[
     const isImage = b.isImage ? b.isImage[i] : !b.duration?.[i];
     out.push({
       id: b.id[i],
+      ownerId: b.ownerId?.[i] || undefined,
       isImage,
       isVideo: !isImage,
       duration: b.duration ? b.duration[i] : null,

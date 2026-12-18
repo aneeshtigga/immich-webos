@@ -28,12 +28,31 @@ function cssEscape(s: string): string {
 // People (named face circles) and Places (cities) when no search is active.
 // Selecting a person or place runs a metadata search and shows the results in
 // the shared justified grid; clearing returns to the browse view.
-export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) => void }) {
+export function Search({
+  onOpen,
+  updateAssetFavorite,
+}: {
+  onOpen: (assets: Asset[], index: number) => void;
+  updateAssetFavorite?: { current: ((id: string, isFavorite: boolean) => void) | null };
+}) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Asset[] | null>(null);
   const [resultLabel, setResultLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  // keep the result list in sync when a favorite is toggled in the viewer
+  useEffect(() => {
+    if (!updateAssetFavorite) return;
+    updateAssetFavorite.current = (id: string, isFavorite: boolean) => {
+      setResults((prev) =>
+        prev ? prev.map((a) => (a.id === id ? { ...a, isFavorite } : a)) : null,
+      );
+    };
+    return () => {
+      updateAssetFavorite.current = null;
+    };
+  }, [updateAssetFavorite]);
 
   const [people, setPeople] = useState<Person[]>([]);
   const [places, setPlaces] = useState<Place[]>([]);
