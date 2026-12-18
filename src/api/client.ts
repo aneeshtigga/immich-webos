@@ -11,7 +11,7 @@
 // the cross-origin cookie auth path is unavailable. So we fetch them with the
 // Bearer header and turn the response into a blob: object URL (see media.ts).
 
-import { getServer, getAuthHeaders, getAuthQuery, getAuthKind } from '../auth/store';
+import { getServer, getAuthHeaders, getAuthQuery, getAuthKind, getUser } from '../auth/store';
 
 export interface LoginResponse {
   accessToken: string;
@@ -372,7 +372,10 @@ export async function getAlbumBucket(
 
 interface AssetResponseDto {
   id: string;
+  ownerId?: string;
   type: string; // "IMAGE" | "VIDEO"
+  isTrashed?: boolean;
+  visibility?: string;
   duration: number | string | null; // string "HH:MM:SS" (v2) or integer ms (v3)
   fileCreatedAt?: string;
   width?: number;
@@ -426,6 +429,135 @@ export async function searchByType(
   type?: 'IMAGE' | 'VIDEO',
 ): Promise<import('./assets').Asset[]> {
   return metadataSearch(type ? { type } : {});
+}
+
+export interface SearchRandomOptions {
+  size?: number;
+  type?: 'IMAGE' | 'VIDEO';
+  albumIds?: string[];
+}
+
+// Library-wide or album-scoped random assets via POST /api/search/random.
+export async function searchRandom(
+  opts: SearchRandomOptions = {},
+): Promise<import('./assets').Asset[]> {
+  const body: Record<string, unknown> = {
+    size: opts.size ?? 60,
+    withExif: true,
+    isArchived: false,
+  };
+  if (!opts.albumIds?.length) {
+    body.visibility = 'timeline';
+    body.isVisible = true;
+  }
+  if (opts.type) body.type = opts.type;
+  if (opts.albumIds?.length) body.albumIds = opts.albumIds;
+
+  const items = await jsonReq<AssetResponseDto[]>('/search/random', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+
+  const motionIds = new Set<string>();
+  for (const a of items) {
+    if (a.livePhotoVideoId) motionIds.add(a.livePhotoVideoId);
+  }
+
+  // Immich's random search also returns assets a partner shares with the user;
+  // the timeline everywhere else in this app only shows the user's own.
+  const myUserId = !opts.albumIds?.length ? getUser()?.userId : undefined;
+
+  return items
+    .filter(
+      (a) =>
+        !a.isTrashed &&
+        a.visibility !== 'hidden' &&
+        a.visibility !== 'locked' &&
+        (!myUserId || !a.ownerId || a.ownerId === myUserId) &&
+        (a.type === 'IMAGE' || a.type === 'VIDEO') &&
+        !motionIds.has(a.id),
+    )
+    .map(mapAsset);
+}
+
+// --- Memories ---
+
+export interface Memory {
+  id: string;
+  type: string;
+  memoryAt: string;
+  data: {
+    year: number;
+    personId?: string;
+    personName?: string;
+  };
+  assets: import('./assets').Asset[];
+}
+
+interface MemoryResponseDto {
+  id: string;
+  type: string;
+  memoryAt: string;
+  deletedAt?: string | null;
+  data?: {
+    year?: number;
+    personId?: string;
+    personName?: string;
+  };
+  assets?: AssetResponseDto[];
+}
+
+function localIsoDate(): string {
+  const d = new Date();
+  return (
+    d.getFullYear() +
+    '-' +
+    pad2(String(d.getMonth() + 1)) +
+    '-' +
+    pad2(String(d.getDate()))
+  );
+}
+
+// Today's active "On This Day" memories via GET /api/memories?for=YYYY-MM-DD&type=on_this_day.
+export async function getMemories(forDate: string = localIsoDate()): Promise<Memory[]> {
+  const q = qs({ for: forDate, type: 'on_this_day' });
+  const raw = await jsonReq<MemoryResponseDto[]>('/memories?' + q);
+  if (!Array.isArray(raw)) return [];
+
+  const motionIds = new Set<string>();
+  for (const m of raw) {
+    for (const a of m.assets || []) {
+      if (a.livePhotoVideoId) motionIds.add(a.livePhotoVideoId);
+    }
+  }
+
+  const out: Memory[] = [];
+  for (const m of raw) {
+    if (m.deletedAt) continue;
+    const assets = (m.assets || [])
+      .filter(
+        (a) =>
+          !a.isTrashed &&
+          a.visibility !== 'hidden' &&
+          a.visibility !== 'locked' &&
+          (a.type === 'IMAGE' || a.type === 'VIDEO') &&
+          !motionIds.has(a.id),
+      )
+      .map(mapAsset);
+    if (assets.length === 0) continue;
+    out.push({
+      id: m.id,
+      type: m.type,
+      memoryAt: m.memoryAt,
+      data: {
+        year: m.data?.year ?? new Date(m.memoryAt).getFullYear(),
+        personId: m.data?.personId,
+        personName: m.data?.personName,
+      },
+      assets,
+    });
+  }
+  return out;
 }
 
 // --- People ---

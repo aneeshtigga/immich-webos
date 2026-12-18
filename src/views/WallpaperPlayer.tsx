@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback, useMemo } from 'preact/hooks';
+import { useEffect, useState, useRef, useCallback } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { Asset } from '../api/assets';
 import { loadBlobUrl, revoke, appliesExifOrientation } from '../api/media';
@@ -15,14 +15,20 @@ interface Props {
   // controls. 'videos': clips play with their ORIGINAL audio, and the speed +
   // music controls are hidden (webOS has one hardware media pipeline — a
   // radio stream and a video can't decode at the same time, the video plane
-  // just goes black).
-  mode: 'photos' | 'videos';
+  // just goes black). 'mixed': stills + videos with original audio; the speed
+  // selector stays visible for stills, music controls stay hidden.
+  mode: 'photos' | 'videos' | 'mixed';
+  // start with shuffle on (the Random source is a true-random feed)
+  initialShuffle?: boolean;
+  // bumped by the parent whenever it replaces the queue (a shuffle swap)
+  queueKey?: number;
+  // a shuffle queue swap is in flight
+  shuffleBusy?: boolean;
   onExit: () => void;
-  // called when nearing the end of the loaded list so more buckets can load
-  onNearEnd?: () => void;
-  // called when the user toggles shuffle. The feed randomizes its remaining
-  // bucket order so shuffle spans the whole library, not just the loaded page.
-  onShuffleChange?: (on: boolean) => void;
+  // called when nearing the end of the loaded list so more items can load
+  onNearEnd?: (currentId?: string) => void;
+  // called when the user toggles shuffle; resolves false if the swap failed
+  onShuffleChange?: (on: boolean) => Promise<boolean> | boolean | void;
 }
 
 const HIDE_MS = 3000;
@@ -74,18 +80,34 @@ interface Frame {
 // only moves to an item whose media is loaded — never onto a black/unready
 // frame. Loops forever. Owns its own key listener; the shell disables its
 // remote handler while this is up.
-export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, onShuffleChange }: Props) {
-  const [i, setI] = useState(0);
-  // Play order: `order` is a permutation of indices into assetsProp; `assets`
-  // (used everywhere below) is the sequenced list the show walks. Sequential
-  // by default (identity order); shuffle rebuilds it as a random permutation.
-  // Keeping playback consecutive over `assets` preserves the prefetch window,
-  // eviction, and near-end paging unchanged — only the mapping changes.
-  const [shuffle, setShuffle] = useState(false);
-  const shuffleRef = useRef(false);
+export function WallpaperPlayer({
+  assets,
+  mode,
+  initialShuffle = false,
+  queueKey = 0,
+  shuffleBusy = false,
+  onExit,
+  onNearEnd,
+  onShuffleChange,
+}: Props) {
+  // The index is keyed on the queue it belongs to, so a queue replaced by the
+  // parent (a shuffle swap) restarts at 0 in the same commit.
+  const [iState, setIState] = useState(() => ({ key: queueKey, idx: 0 }));
+  const i = iState.key === queueKey ? iState.idx : 0;
+  const setI = useCallback(
+    (next: number | ((prev: number) => number)) => {
+      setIState((prev) => {
+        const cur = prev.key === queueKey ? prev.idx : 0;
+        return { key: queueKey, idx: typeof next === 'function' ? next(cur) : next };
+      });
+    },
+    [queueKey],
+  );
+  // Shuffle is owned by the parent feed: it swaps between a true-random queue
+  // and the chronological one. The button state only mirrors that.
+  const [shuffle, setShuffle] = useState(initialShuffle);
+  const shuffleRef = useRef(initialShuffle);
   shuffleRef.current = shuffle;
-  const [order, setOrder] = useState<number[]>(() => assetsProp.map((_, k) => k));
-  const assets = useMemo(() => order.map((k) => assetsProp[k]).filter(Boolean), [order, assetsProp]);
   // Two persistent crossfade layers (A/B), long-lived DOM nodes that media
   // elements are reparented into (never recreated, so no re-decode). Showing a
   // frame drops it into the currently-hidden layer and flips `showA`; the new
@@ -179,6 +201,35 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   // Prefetch cache: index -> loaded item. Kept to a small sliding window so only
   // a handful of full-res stills / buffering videos live in TV memory at once.
   const cache = useRef<Map<number, Cached>>(new Map());
+  // Bumped whenever the cache is dropped (the queue was replaced), so loads
+  // started against the old queue can tell their results are stale.
+  const cacheEpochRef = useRef(0);
+  const retiredRef = useRef<Cached[]>([]);
+  const retireTimerRef = useRef<number | undefined>(undefined);
+
+  // tear down a cached element (release the blob, stop buffering, drop the DOM node)
+  const teardown = useCallback((e: Cached) => {
+    if (e.blob) revoke(e.src);
+    if (e.el) {
+      e.el.pause();
+      e.el.removeAttribute('src');
+      e.el.load();
+      e.el.remove();
+    }
+    if (e.img) e.img.remove(); // pull the still off the stage / frame layer
+  }, []);
+
+  const flushRetired = useCallback(() => {
+    if (!retiredRef.current.length) return;
+    const vis = showARef.current ? layersRef.current.a : layersRef.current.b;
+    const visEl = vis ? (vis.el || vis.img) : null;
+    const keep: Cached[] = [];
+    for (const e of retiredRef.current) {
+      if (visEl && (e.el || e.img) === visEl) keep.push(e);
+      else teardown(e);
+    }
+    retiredRef.current = keep;
+  }, [teardown]);
 
   // Reveal a frame: put it in the hidden layer and flip which layer is shown, so
   // the incoming layer crossfades in and the outgoing one fades out.
@@ -206,7 +257,11 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     fadeRaf.current = requestAnimationFrame(() => {
       fadeRaf.current = requestAnimationFrame(() => setFading(true));
     });
-  }, []);
+    if (retiredRef.current.length) {
+      window.clearTimeout(retireTimerRef.current);
+      retireTimerRef.current = window.setTimeout(flushRetired, 1000);
+    }
+  }, [flushRetired]);
 
   // Mount a decoded <img> into the off-screen full-screen stage so the browser
   // lays it out and RASTERS it at display size, then resolves after two frames
@@ -235,13 +290,14 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
       if (hit) return hit;
       const a = assets[idx];
       if (!a) return null;
+      const epoch = cacheEpochRef.current;
 
       if (a.isVideo) {
         const el = document.createElement('video');
         el.src = videoStreamUrl(a.id);
-        // videos mode plays clips with their original audio; photos mode keeps
-        // any interleaved video muted (there shouldn't be one, but stay safe)
-        el.muted = mode !== 'videos';
+        // 'videos' and 'mixed' modes play clips with their original audio;
+        // 'photos' mode keeps any video muted
+        el.muted = mode === 'photos';
         el.playsInline = true;
         // only metadata while it's a lookahead/behind; promoted to 'auto' when
         // it becomes the current clip (keeps at most one clip fully buffering).
@@ -254,11 +310,26 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         // hardware plane; a non-center object-position breaks the hole-punch
         // and the video renders black (fine on desktop). Face boxes for videos
         // are also detected on the thumbnail, so the data is unreliable anyway.
-        el.addEventListener('loadedmetadata', () => { e.ready = true; bump(); }, { once: true });
-        el.addEventListener('loadeddata', () => { e.decoded = true; bump(); }, { once: true });
-        el.addEventListener('ended', () => { if (iRef.current === idx) advanceRef.current(); });
-        el.addEventListener('waiting', () => { if (!pausedRef.current) playEl(el); });
+        el.addEventListener('loadedmetadata', () => {
+          if (cacheEpochRef.current !== epoch) return;
+          e.ready = true;
+          bump();
+        }, { once: true });
+        el.addEventListener('loadeddata', () => {
+          if (cacheEpochRef.current !== epoch) return;
+          e.decoded = true;
+          bump();
+        }, { once: true });
+        el.addEventListener('ended', () => {
+          if (cacheEpochRef.current !== epoch) return;
+          if (iRef.current === idx) advanceRef.current();
+        });
+        el.addEventListener('waiting', () => {
+          if (cacheEpochRef.current !== epoch) return;
+          if (!pausedRef.current) playEl(el);
+        });
         el.addEventListener('error', () => {
+          if (cacheEpochRef.current !== epoch) return;
           e.ready = true; // let nav move onto it so it can be skipped
           e.error = true;
           bump();
@@ -280,9 +351,14 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
             .then((o) => o !== 1)
             .catch(() => false); // unreachable info: keep today's behaviour
         }
+        if (cacheEpochRef.current !== epoch) return null;
         const src = await loadBlobUrl(
           bakeRotation ? thumbnailUrl(a.id, 'preview') : originalUrl(a.id),
         );
+        if (cacheEpochRef.current !== epoch) {
+          revoke(src);
+          return null;
+        }
         // Build and fully DECODE the actual <img> element before caching, then
         // reuse THAT element on screen (mounted via ref, like videos). A still
         // is "loaded" only once its real element can paint instantly. Decoding a
@@ -297,15 +373,30 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         }
         await aimAtFaces(img, a.id); // aim the cover crop BEFORE the stage raster
         await fitOnStage(img); // lay out + raster at full-screen before it's eligible
+        if (cacheEpochRef.current !== epoch) {
+          revoke(src);
+          img.remove();
+          return null;
+        }
         const e: Cached = { src, isVideo: false, blob: true, ready: true, decoded: true, img };
         cache.current.set(idx, e);
         return e;
       } catch {
+        if (cacheEpochRef.current !== epoch) return null;
         try {
           const src = await loadBlobUrl(thumbnailUrl(a.id, 'preview'));
+          if (cacheEpochRef.current !== epoch) {
+            revoke(src);
+            return null;
+          }
           const img = await decodeStill(src); // preview is always a browser-decodable JPEG
           await aimAtFaces(img, a.id);
           await fitOnStage(img);
+          if (cacheEpochRef.current !== epoch) {
+            revoke(src);
+            img.remove();
+            return null;
+          }
           const e: Cached = { src, isVideo: false, blob: true, ready: true, decoded: true, img };
           cache.current.set(idx, e);
           return e;
@@ -345,18 +436,6 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     el.load();
   }, []);
 
-  // tear down a cached element (release the blob, stop buffering, drop the DOM node)
-  const teardown = (e: Cached) => {
-    if (e.blob) revoke(e.src);
-    if (e.el) {
-      e.el.pause();
-      e.el.removeAttribute('src');
-      e.el.load();
-      e.el.remove();
-    }
-    if (e.img) e.img.remove(); // pull the still off the stage / frame layer
-  };
-
   // Drop cached items outside the [i-2, i+WINDOW] window. Two behind (not one)
   // so a couple of Left presses land instantly instead of re-fetching originals.
   const evict = useCallback((center: number) => {
@@ -366,40 +445,38 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
         cache.current.delete(idx);
       }
     }
-  }, []);
+  }, [teardown]);
 
-  // drop every cached element (used when the play order is rebuilt — cache is
-  // keyed by position in `assets`, which the reorder invalidates)
+  // Drop cached elements when the queue is replaced. Keep the currently visible
+  // element alive until the next frame fades over it (retiredRef) so toggling
+  // shuffle never flashes black, while bumping cacheEpochRef invalidates any
+  // in-flight fetches.
   const clearCache = useCallback(() => {
-    for (const [, e] of cache.current) teardown(e);
+    cacheEpochRef.current++;
+    const visible = showARef.current ? layersRef.current.a : layersRef.current.b;
+    const visibleEl = visible ? (visible.el || visible.img) : null;
+    for (const [, e] of cache.current) {
+      if (visibleEl && (e.el || e.img) === visibleEl) {
+        e.el?.pause();
+        retiredRef.current.push(e);
+      } else {
+        teardown(e);
+      }
+    }
     cache.current.clear();
-  }, []);
+  }, [teardown]);
 
-  // Keep `order` covering every asset. onNearEnd appends to the live list, so
-  // when it grows, tack the new indices on the end (shuffled among themselves
-  // when shuffle is on). Existing positions keep their mapping — the cache and
-  // current index stay valid, no reload.
+  // Reset cache and index synchronously when the parent replaces the queue
+  // (toggling shuffle ON/OFF). Must run before the load+show effect below.
+  const prevQueueKeyRef = useRef(queueKey);
   useEffect(() => {
-    setOrder((prev) => {
-      if (prev.length >= assetsProp.length) return prev;
-      const added: number[] = [];
-      for (let k = prev.length; k < assetsProp.length; k++) added.push(k);
-      if (shuffleRef.current) weightedShuffle(added, (k) => (assetsProp[k]?.isFavorite ? FAV_WEIGHT : 1));
-      return [...prev, ...added];
-    });
-  }, [assetsProp.length]);
-
-  // Toggle shuffle: rebuild the whole order, reset the cache, restart at 0.
-  const toggleShuffle = useCallback(() => {
-    const next = !shuffleRef.current;
-    const ids = assetsProp.map((_, k) => k);
-    if (next) weightedShuffle(ids, (k) => (assetsProp[k]?.isFavorite ? FAV_WEIGHT : 1));
+    if (prevQueueKeyRef.current === queueKey) return;
+    prevQueueKeyRef.current = queueKey;
+    navToken.current++;
+    setNavPending(false);
     clearCache();
-    setShuffle(next);
-    setOrder(ids);
-    setI(0);
-    onShuffleChange?.(next); // widen the bound: feed randomizes remaining buckets
-  }, [assetsProp, clearCache, onShuffleChange]);
+    setIState({ key: queueKey, idx: 0 });
+  }, [queueKey, clearCache]);
 
   // An index is navigable only once its media is loaded: a still's blob is ready,
   // or a video has decoded its first frame (or errored, so it can be skipped).
@@ -475,6 +552,32 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     [advance],
   );
   advanceRef.current = () => scheduleNext(0);
+
+  // Toggle shuffle: let the parent feed swap between true-random and
+  // chronological queues; revert if the switch fails or is superseded.
+  const shuffleTokenRef = useRef(0);
+  const toggleShuffle = useCallback(() => {
+    const next = !shuffleRef.current;
+    shuffleRef.current = next;
+    setShuffle(next);
+    if (onShuffleChange) {
+      const tok = ++shuffleTokenRef.current;
+      window.clearTimeout(advanceTimer.current);
+      void Promise.resolve(onShuffleChange(next)).then((ok) => {
+        if (shuffleTokenRef.current !== tok) return;
+        if (ok === false) {
+          shuffleRef.current = !next;
+          setShuffle(!next);
+          if (!pausedRef.current && !assets[iRef.current]?.isVideo) {
+            scheduleNext(intervalRef.current);
+          }
+        }
+      });
+      return;
+    }
+    clearCache();
+    setI(0);
+  }, [assets, clearCache, onShuffleChange, scheduleNext, setI]);
 
   const prefetchGeoFor = useCallback((a: Asset) => {
     if (geoCache.current.has(a.id)) return;
@@ -562,7 +665,8 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
       }
     }
     evict(i);
-    if (onNearEnd && i >= assets.length - 3) onNearEnd();
+    const nearEndThreshold = assets.length > 3 ? assets.length - 3 : assets.length - 1;
+    if (onNearEnd && i >= nearEndThreshold) onNearEnd(asset.id);
 
     return () => {
       alive = false;
@@ -583,7 +687,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     // on screen when a bucket load landed). asset?.id covers the one case a
     // re-run IS wanted: assets[i] itself changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [i, asset?.id]);
+  }, [i, asset?.id, queueKey]);
 
   // track which asset is actually on screen (the frame in the visible layer)
   useEffect(() => {
@@ -644,15 +748,18 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
 
   // release everything held when the player unmounts
   useEffect(() => {
-    const held = cache.current;
     return () => {
+      cacheEpochRef.current++;
       window.clearTimeout(advanceTimer.current);
       window.clearTimeout(hideTimer.current);
       window.clearTimeout(pillTimer.current);
-      for (const e of held.values()) teardown(e);
-      held.clear();
+      window.clearTimeout(retireTimerRef.current);
+      for (const e of cache.current.values()) teardown(e);
+      cache.current.clear();
+      for (const e of retiredRef.current) teardown(e);
+      retiredRef.current = [];
     };
-  }, []);
+  }, [teardown]);
 
   // pause/resume: stop the timer + current video, or resume playback/rotation
   useEffect(() => {
@@ -872,9 +979,9 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   if (!asset) return null;
 
   const cur = cache.current.get(i);
-  // spinner: current video still decoding, or a manual d-pad nav waiting on its
-  // target frame to load (the press is acknowledged, not dropped)
-  const buffering = (!!asset.isVideo && !(cur?.decoded)) || navPending;
+  // spinner: current video still decoding, a manual d-pad nav waiting on its
+  // target frame to load, or a shuffle batch fetch in flight
+  const buffering = (!!asset.isVideo && !(cur?.decoded)) || navPending || !!shuffleBusy;
   // key on the caption CONTENT so it only re-animates when the text changes
   // (consecutive shots from the same place/day won't re-trigger the animation)
   const metaKey = `${meta.loc ?? ''}|${meta.date}`;
@@ -991,7 +1098,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
               <Icon name="music" size={22} />
             </button>
           </div>}
-          {mode === 'photos' && (
+          {(mode === 'photos' || mode === 'mixed') && (
             <div class="wp-speed">
               {SPEEDS.map((s) => (
                 <button
@@ -1042,21 +1149,6 @@ function decodeStill(src: string): Promise<HTMLImageElement> {
   img.src = src;
   if (!img.decode) return Promise.resolve(img); // can't verify — assume paintable
   return img.decode().then(() => img);
-}
-
-// Weighted shuffle (Efraimidis-Spirakis): each item gets key = rand^(1/weight),
-// sorted descending -> a uniform random permutation biased so heavier items tend
-// earlier / appear more (the same weighted-sampling trick Apple/Google Photos use
-// to favor "good" shots). Weight 1 is the neutral baseline. In-place on `a`.
-const FAV_WEIGHT = 4; // a favorite is ~4x as likely to land early as a plain shot
-function weightedShuffle<T>(a: T[], weight: (item: T) => number): void {
-  const key = new Map<T, number>();
-  for (const item of a) {
-    const w = Math.max(1e-6, weight(item));
-    // rand in (0,1]; ^(1/w) — larger w pushes the key toward 1 (sorts earlier)
-    key.set(item, Math.pow(Math.random() || 1e-9, 1 / w));
-  }
-  a.sort((x, y) => key.get(y)! - key.get(x)!);
 }
 
 function fmtDate(iso: string): string {
