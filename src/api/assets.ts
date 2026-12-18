@@ -15,7 +15,7 @@ export interface Asset {
   // null when the server hasn't generated a thumbnail yet — such assets 404 on
   // the thumbnail/preview endpoints, so callers can skip them.
   thumbhash?: string | null;
-  isFavorite?: boolean; // weights the wallpaper shuffle toward favorites
+  isFavorite?: boolean; // favorited on the server
 }
 
 // Pre-columnar Immich (and some proxies) answer /timeline/bucket with a plain

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from 'preact/hooks';
 import { Asset, flattenBucket } from '../api/assets';
 import {
   getTimelineBuckets,
@@ -6,8 +6,12 @@ import {
   getAlbums,
   getAlbumBuckets,
   getAlbumBucket,
+  getMemories,
   thumbnailUrl,
   searchByType,
+  searchRandom,
+  Album,
+  Memory,
   TimeBucket,
   BucketColumns,
   Order,
@@ -33,6 +37,9 @@ interface Collection {
   // buckets (in `order`, ascending by default) instead of the whole timeline,
   // and the hero/cover sample from the album rather than a type search.
   albumId?: string;
+  // When set (Memories), the collection already has its full asset list in
+  // memory for both hero previews and playback.
+  assets?: Asset[];
   // Cover thumbnail id for album tiles (the album's own thumbnail), so the tile
   // doesn't have to fetch a whole pool just to show a cover.
   coverId?: string;
@@ -41,11 +48,14 @@ interface Collection {
   order?: Order;
 }
 
-// No combined photos+videos collection: videos play with their ORIGINAL audio
-// (webOS has a single hardware media pipeline, so background music and video
-// can't decode at once — see WallpaperPlayer), and mixing silent stills with
-// full-audio clips made for a jarring show.
+const RANDOM_BATCH_SIZE = 60;
+
+// Random mixes stills and videos. Videos play with their ORIGINAL audio (webOS
+// has a single hardware media pipeline, so background music and video can't
+// decode at once — see WallpaperPlayer), so a mixed show hides the music
+// controls instead of playing clips muted between silent stills.
 const COLLECTIONS: Collection[] = [
+  { id: 'random', label: 'Random', hint: 'Photos & videos across your whole library', icon: 'shuffle', filter: () => true },
   { id: 'photos', label: 'Photos', hint: 'All photos', icon: 'wallpaper', type: 'IMAGE', filter: (a) => a.isImage },
   { id: 'videos', label: 'Videos', hint: 'All videos', icon: 'playCircle', type: 'VIDEO', filter: (a) => a.isVideo },
 ];
@@ -69,9 +79,10 @@ interface Props {
 // below. Selecting a tile gathers that collection and launches the fullscreen
 // slideshow directly.
 export function Wallpaper({ backRef, onFullscreen }: Props) {
-  // Fixed timeline sources first, then one tile per album (loaded async). Albums
-  // play oldest-first (order 'asc'); photos are images only.
-  const [collections, setCollections] = useState<Collection[]>(COLLECTIONS);
+  // Fixed timeline sources first (with Memories inserted right after Random when
+  // active memories exist for today), then one tile per album (loaded async).
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [albums, setAlbums] = useState<Album[]>([]);
   // Carousel: the SELECTED source is pinned to the left; left/right slide the
   // whole strip rather than moving focus. For a seamless loop we render THREE
   // copies of the list and track a CONTINUOUS position `pos`; the real selected
@@ -81,31 +92,47 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
   const [pos, setPos] = useState(0);
   const skipAnim = useRef(false);
   const prevLen = useRef(0);
+  const focusedIdRef = useRef<string>(COLLECTIONS[0].id);
   const [focused, setFocused] = useState<Collection>(COLLECTIONS[0]);
   const [player, setPlayer] = useState<Asset[] | null>(null);
-  const [playerMode, setPlayerMode] = useState<'photos' | 'videos'>('photos');
+  const [playerMode, setPlayerMode] = useState<'photos' | 'videos' | 'mixed'>('photos');
+  const [playerInitialShuffle, setPlayerInitialShuffle] = useState(false);
+  // bumped whenever the player is handed a different queue (a shuffle swap)
+  const [queueKey, setQueueKey] = useState(0);
+  const [shuffleBusy, setShuffleBusy] = useState(false);
   const [preparing, setPreparing] = useState<Collection | null>(null);
   const [emptySource, setEmptySource] = useState<Collection | null>(null);
   const homeRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   // bumped to cancel an in-flight prepare (Back pressed while preparing)
   const prepToken = useRef(0);
-  // paged bucket cursor for the currently-playing collection: buckets load one
-  // at a time as the slideshow nears the end, instead of all up front.
+  // paged bucket or true-random cursor for the currently-playing collection
   const feed = useRef<{
+    random: boolean;
+    type?: 'IMAGE' | 'VIDEO';
+    albumId?: string;
+    staticAssets?: Asset[];
     buckets: TimeBucket[];
     idx: number;
     filter: (a: Asset) => boolean;
     loading: boolean;
-    order: Order; // drives the shuffle-off resort direction
+    exhausted: boolean;
+    order: Order;
     fetchBucket: (timeBucket: string) => Promise<BucketColumns | null>;
+    seenIds: Set<string>;
   } | null>(null);
+
+  const exitPlayer = useCallback(() => {
+    prepToken.current++; // cancels any in-flight batch load
+    setShuffleBusy(false);
+    setPlayer(null);
+  }, []);
 
   // wire the shell's Back button to pop our internal state
   useEffect(() => {
     backRef.current = () => {
       if (player) {
-        setPlayer(null);
+        exitPlayer();
         return true;
       }
       if (preparing) {
@@ -122,7 +149,7 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
     return () => {
       backRef.current = null;
     };
-  }, [backRef, player, preparing, emptySource]);
+  }, [backRef, player, preparing, emptySource, exitPlayer]);
 
   useEffect(() => {
     onFullscreen(!!player);
@@ -134,31 +161,88 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
     void primeHeroes(COLLECTIONS);
   }, []);
 
-  // append one source tile per album (photos, oldest-first)
+  // fetch today's active memories and albums on mount
   useEffect(() => {
     let alive = true;
+    getMemories()
+      .then((list) => {
+        if (alive) setMemories(list);
+      })
+      .catch(() => {});
     getAlbums()
-      .then((albums) => {
-        if (!alive) return;
-        const albumCols: Collection[] = albums
-          .filter((a) => a.assetCount > 0)
-          .map((a) => ({
-            id: 'album:' + a.id,
-            label: a.albumName,
-            hint: `Album • ${a.assetCount} ${a.assetCount === 1 ? 'item' : 'items'}`,
-            icon: 'albums' as IconName,
-            filter: (asset: Asset) => asset.isImage,
-            albumId: a.id,
-            coverId: a.albumThumbnailAssetId ?? undefined,
-            order: 'asc' as Order,
-          }));
-        setCollections([...COLLECTIONS, ...albumCols]);
+      .then((list) => {
+        if (alive) setAlbums(list);
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
   }, []);
+
+  // One tile for today's "On This Day" memories: newest year first, each
+  // memory's assets oldest-first, de-duplicated across memories.
+  const memoriesCollection = useMemo<Collection | null>(() => {
+    if (!memories.length) return null;
+    const active = memories
+      .filter((m) => m.assets.length > 0)
+      .sort((a, b) => (b.data.year - a.data.year) || (b.memoryAt > a.memoryAt ? 1 : -1));
+    if (!active.length) return null;
+
+    const seen = new Set<string>();
+    const orderedAssets: Asset[] = [];
+    for (const m of active) {
+      const sorted = m.assets.slice().sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+      for (const a of sorted) {
+        if (!seen.has(a.id)) {
+          seen.add(a.id);
+          orderedAssets.push(a);
+        }
+      }
+    }
+    if (!orderedAssets.length) return null;
+
+    const yearsCount = new Set(active.map((m) => m.data.year)).size || active.length;
+    const yearsText = yearsCount === 1 ? '1 year' : `${yearsCount} years`;
+    const itemsText = orderedAssets.length === 1 ? '1 item' : `${orderedAssets.length} items`;
+
+    return {
+      id: 'memories',
+      label: 'Memories',
+      hint: `On this day · ${yearsText} · ${itemsText}`,
+      icon: 'memories',
+      filter: () => true,
+      assets: orderedAssets,
+    };
+  }, [memories]);
+
+  const collections = useMemo<Collection[]>(() => {
+    const albumCols: Collection[] = albums
+      .filter((a) => a.assetCount > 0)
+      .map((a) => ({
+        id: 'album:' + a.id,
+        label: a.albumName,
+        hint: `Album • ${a.assetCount} ${a.assetCount === 1 ? 'item' : 'items'}`,
+        icon: 'albums' as IconName,
+        filter: (asset: Asset) => asset.isImage,
+        albumId: a.id,
+        coverId: a.albumThumbnailAssetId ?? undefined,
+        order: 'asc' as Order,
+      }));
+    return [
+      COLLECTIONS[0],
+      ...(memoriesCollection ? [memoriesCollection] : []),
+      COLLECTIONS[1],
+      COLLECTIONS[2],
+      ...albumCols,
+    ];
+  }, [memoriesCollection, albums]);
+
+  // Prime the Memories hero previews as soon as they arrive
+  useEffect(() => {
+    if (!memoriesCollection) return;
+    poolCache.delete(memoriesCollection.id);
+    void fillHero(memoriesCollection, HERO_MAX);
+  }, [memoriesCollection?.assets?.length]);
 
   // when returning to the home surface, land focus on a tile again
   useEffect(() => {
@@ -171,9 +255,22 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
   const n = collections.length;
   const realIndex = n ? (((pos % n) + n) % n) : 0;
 
-  // hero follows the selected collection
+  // Keep the user's selected tile anchored when async sources (Memories, albums)
+  // insert into the carousel, and sync `focused` to the active collection.
   useEffect(() => {
-    if (n) setFocused(collections[realIndex]);
+    if (!n) return;
+    const cur = collections[realIndex];
+    if (cur && cur.id !== focusedIdRef.current) {
+      const targetIdx = collections.findIndex((c) => c.id === focusedIdRef.current);
+      if (targetIdx >= 0) {
+        skipAnim.current = true;
+        setPos(targetIdx);
+        setFocused(collections[targetIdx]);
+        return;
+      }
+      focusedIdRef.current = cur.id;
+    }
+    if (cur) setFocused(cur);
   }, [realIndex, collections, n]);
 
   // Slide the track so the selected tile sits at LEFT_INSET. Normally animated
@@ -212,7 +309,19 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
   }, [pos, n, realIndex]);
 
   // left/right slide the strip by one (continuous; recenter keeps it looping)
-  const rotate = useCallback((delta: number) => setPos((p) => p + delta), []);
+  const rotate = useCallback(
+    (delta: number) => {
+      setPos((p) => {
+        const next = p + delta;
+        if (n) {
+          const idx = ((next % n) + n) % n;
+          focusedIdRef.current = collections[idx].id;
+        }
+        return next;
+      });
+    },
+    [collections, n],
+  );
   // left/right rotate the strip instead of moving focus; stopPropagation keeps
   // the global nav from also acting (e.g. left-edge opening the sidebar).
   // Inert while the slideshow player is open — the background tile keeps DOM
@@ -248,62 +357,221 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
     return [];
   };
 
+  // Pull a true library-wide (or album-wide) random batch, excluding seen IDs.
+  // If an entire batch has already been seen (e.g. a small album), clear
+  // seenIds keeping only the currently visible ID and retry once.
+  const pullRandomBatch = async (
+    f: NonNullable<typeof feed.current>,
+    token: number,
+    currentId?: string,
+  ): Promise<Asset[]> => {
+    const albumIds = f.albumId ? [f.albumId] : undefined;
+    const items = await searchRandom({
+      size: RANDOM_BATCH_SIZE,
+      type: f.type,
+      albumIds,
+    }).catch(() => null);
+    if (prepToken.current !== token || !items || !items.length) return [];
+
+    let add = items.filter((a) => !f.seenIds.has(a.id));
+    if (add.length === 0) {
+      f.seenIds.clear();
+      if (currentId) f.seenIds.add(currentId);
+      const retry = await searchRandom({
+        size: RANDOM_BATCH_SIZE,
+        type: f.type,
+        albumIds,
+      }).catch(() => null);
+      if (prepToken.current !== token || !retry) return [];
+      add = retry.filter((a) => !f.seenIds.has(a.id));
+      if (add.length === 0) {
+        f.exhausted = true;
+        return [];
+      }
+    }
+    for (const a of add) f.seenIds.add(a.id);
+    return add;
+  };
+
   // onNearEnd: append the next batch to the live play list (guarded so overlapping
-  // near-end fires don't double-load the same bucket).
-  const loadMore = useCallback(async () => {
+  // near-end fires don't double-load).
+  const loadMore = useCallback(async (currentId?: string) => {
     const f = feed.current;
-    if (!f || f.loading) return;
+    // a static collection (Memories) holds everything it will ever show
+    if (!f || f.loading || f.exhausted || f.staticAssets) return;
     f.loading = true;
-    const add = await pullBatch(prepToken.current);
-    if (add.length) setPlayer((prev) => (prev ? [...prev, ...add] : add));
-    f.loading = false;
+    const token = prepToken.current;
+    try {
+      const add = f.random
+        ? await pullRandomBatch(f, token, currentId)
+        : await pullBatch(token);
+      if (prepToken.current !== token) return;
+      if (add.length) setPlayer((prev) => (prev ? [...prev, ...add] : add));
+    } finally {
+      if (prepToken.current === token) f.loading = false;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Shuffle toggled in the player: reorder the NOT-YET-CONSUMED buckets so the
-  // pages that stream in next are sampled from across the whole timeline (a
-  // library-wide bound), not just the chronological tail. Off restores
-  // chronological order. Already-loaded assets are permuted by the player.
-  const onShuffleChange = useCallback((on: boolean) => {
+  // Shuffle toggled in the player: ON switches to a fresh true-random batch via
+  // POST /api/search/random; OFF returns to the chronological bucket feed from
+  // the beginning. Resolves false when the swap failed, so the player can
+  // revert its toggle.
+  const onShuffleChange = useCallback(async (on: boolean): Promise<boolean> => {
     const f = feed.current;
-    if (!f) return;
-    const rest = f.buckets.slice(f.idx);
-    if (on) {
-      for (let k = rest.length - 1; k > 0; k--) {
-        const j = Math.floor(Math.random() * (k + 1));
-        [rest[k], rest[j]] = [rest[j], rest[k]];
+    if (!f) return false;
+    const token = ++prepToken.current;
+    f.loading = true;
+    f.exhausted = false;
+    setShuffleBusy(true);
+    try {
+      if (f.staticAssets) {
+        const available = f.staticAssets;
+        if (!available.length) return false;
+        const nextList = on ? pickRandom(available, available.length) : available;
+        f.random = on;
+        setQueueKey((k) => k + 1);
+        setPlayer(nextList);
+        return true;
       }
-    } else if (f.order === 'asc') {
-      rest.sort((a, b) => (a.timeBucket < b.timeBucket ? -1 : 1)); // oldest first
-    } else {
-      rest.sort((a, b) => (a.timeBucket < b.timeBucket ? 1 : -1)); // newest first
+
+      if (on) {
+        f.seenIds.clear();
+        const batch = await pullRandomBatch(f, token);
+        if (prepToken.current !== token || !batch.length) return false;
+        f.random = true;
+        setQueueKey((k) => k + 1);
+        setPlayer(batch);
+        return true;
+      }
+
+      if (f.buckets.length === 0) {
+        const buckets = await (f.albumId
+          ? getAlbumBuckets(f.albumId, f.order)
+          : getTimelineBuckets(f.order)
+        ).catch(() => [] as TimeBucket[]);
+        if (prepToken.current !== token) return false;
+        f.buckets = buckets;
+      }
+      f.idx = 0;
+      if (f.order === 'asc') {
+        f.buckets.sort((a, b) => (a.timeBucket < b.timeBucket ? -1 : 1)); // oldest first
+      } else {
+        f.buckets.sort((a, b) => (a.timeBucket < b.timeBucket ? 1 : -1)); // newest first
+      }
+      const first = await pullBatch(token);
+      if (prepToken.current !== token || !first.length) return false;
+      f.random = false;
+      setQueueKey((k) => k + 1);
+      setPlayer(first);
+      return true;
+    } finally {
+      if (prepToken.current === token) {
+        f.loading = false;
+        setShuffleBusy(false);
+      }
     }
-    f.buckets = [...f.buckets.slice(0, f.idx), ...rest];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const openCollection = async (c: Collection) => {
+    focusedIdRef.current = c.id;
     const token = ++prepToken.current;
     setEmptySource(null);
-    setPlayerMode(c.id === 'videos' ? 'videos' : 'photos');
+    setShuffleBusy(false);
+    const startShuffle = c.id === 'random';
+    const mixed = startShuffle || !!c.assets;
+    setPlayerMode(mixed ? 'mixed' : c.id === 'videos' ? 'videos' : 'photos');
+    setPlayerInitialShuffle(startShuffle);
     setPreparing(c);
-    // Album source: stream that album's buckets in `order` (asc default).
-    // Timeline source: the whole library, newest first (as before).
     const order: Order = c.order ?? 'desc';
-    const buckets = await (c.albumId
-      ? getAlbumBuckets(c.albumId, order)
-      : getTimelineBuckets(order)
-    ).catch(() => [] as TimeBucket[]);
-    if (prepToken.current !== token) return; // cancelled via Back
     const albumId = c.albumId;
+    const randomType = c.type ?? (albumId ? 'IMAGE' : undefined);
     const fetchBucket = albumId
       ? (tb: string) => getAlbumBucket(albumId, tb, order)
       : (tb: string) => getBucket(tb, order);
-    feed.current = { buckets, idx: 0, filter: c.filter, loading: false, order, fetchBucket };
+
+    // Memories: the whole list is already in memory
+    if (c.assets) {
+      feed.current = {
+        random: false,
+        staticAssets: c.assets,
+        buckets: [],
+        idx: 0,
+        filter: c.filter,
+        loading: false,
+        exhausted: true,
+        order,
+        fetchBucket,
+        seenIds: new Set<string>(),
+      };
+      setPreparing(null);
+      if (c.assets.length) {
+        setQueueKey((k) => k + 1);
+        setPlayer(c.assets);
+      } else {
+        setEmptySource(c);
+      }
+      return;
+    }
+
+    // Random: one true-random batch to start, more as the show nears its end
+    if (startShuffle) {
+      const nextFeed = {
+        random: true,
+        type: randomType,
+        albumId,
+        buckets: [] as TimeBucket[],
+        idx: 0,
+        filter: c.filter,
+        loading: false,
+        exhausted: false,
+        order,
+        fetchBucket,
+        seenIds: new Set<string>(),
+      };
+      feed.current = nextFeed;
+      const first = await pullRandomBatch(nextFeed, token);
+      if (prepToken.current !== token) return;
+      setPreparing(null);
+      if (first.length) {
+        setQueueKey((k) => k + 1);
+        setPlayer(first);
+      } else {
+        setEmptySource(c);
+      }
+      return;
+    }
+
+    // Album source: stream that album's buckets in `order` (asc default).
+    // Timeline source: the whole library, newest first (as before).
+    const buckets = await (albumId
+      ? getAlbumBuckets(albumId, order)
+      : getTimelineBuckets(order)
+    ).catch(() => [] as TimeBucket[]);
+    if (prepToken.current !== token) return; // cancelled via Back
+    feed.current = {
+      random: false,
+      type: randomType,
+      albumId,
+      buckets,
+      idx: 0,
+      filter: c.filter,
+      loading: false,
+      exhausted: false,
+      order,
+      fetchBucket,
+      seenIds: new Set<string>(),
+    };
     const first = await pullBatch(token); // just the first non-empty bucket
     if (prepToken.current !== token) return;
     setPreparing(null);
-    if (first.length) setPlayer(first);
-    else setEmptySource(c); // nothing matched this source
+    if (first.length) {
+      setQueueKey((k) => k + 1);
+      setPlayer(first);
+    } else {
+      setEmptySource(c); // nothing matched this source
+    }
   };
 
   return (
@@ -352,7 +620,10 @@ export function Wallpaper({ backRef, onFullscreen }: Props) {
         <WallpaperPlayer
           assets={player}
           mode={playerMode}
-          onExit={() => setPlayer(null)}
+          initialShuffle={playerInitialShuffle}
+          queueKey={queueKey}
+          shuffleBusy={shuffleBusy}
+          onExit={exitPlayer}
           onNearEnd={loadMore}
           onShuffleChange={onShuffleChange}
         />
@@ -416,7 +687,11 @@ const poolCache = new Map<string, Promise<Asset[]>>();
 function collectionPool(c: Collection): Promise<Asset[]> {
   let p = poolCache.get(c.id);
   if (!p) {
-    const source = c.albumId ? albumImages(c.albumId) : searchByType(c.type);
+    const source = c.assets
+      ? Promise.resolve(c.assets)
+      : c.albumId
+        ? albumImages(c.albumId)
+        : searchByType(c.type);
     p = source
       // skip assets with no generated thumbnail — they 404 on the preview endpoint
       .then((list) => pickRandom(list.filter((a) => a.thumbhash), list.length))
