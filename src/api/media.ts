@@ -108,8 +108,28 @@ function evict(): void {
 }
 
 // One-off loaders for fullscreen image / video. Caller must revoke().
+// Overlapping calls for the same URL share one fetch and one object URL: the
+// wallpaper player can ask for a frame twice (a prefetch still in flight when
+// the show advances onto it), and re-downloading a slow original doubles the
+// wait. The entry is dropped as soon as the fetch settles, so a later load
+// always gets its own URL.
+const blobInFlight = new Map<string, Promise<string>>();
+
 export async function loadBlobUrl(url: string): Promise<string> {
-  return authedBlobUrl(url);
+  const pending = blobInFlight.get(url);
+  if (pending) return pending;
+  const p = authedBlobUrl(url).then(
+    (u) => {
+      blobInFlight.delete(url);
+      return u;
+    },
+    (e) => {
+      blobInFlight.delete(url);
+      throw e;
+    },
+  );
+  blobInFlight.set(url, p);
+  return p;
 }
 
 export function revoke(objectUrl: string): void {
