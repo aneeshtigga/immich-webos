@@ -8,6 +8,7 @@ interface Props {
   confirmLabel: string;
   cancelLabel?: string;
   destructive?: boolean;
+  defaultFocus?: 'confirm' | 'cancel';
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel = 'Cancel',
   destructive,
+  defaultFocus = 'confirm',
   onConfirm,
   onCancel,
 }: Props) {
@@ -34,8 +36,8 @@ export function ConfirmDialog({
   const confirmRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    confirmRef.current?.focus();
-  }, []);
+    (defaultFocus === 'cancel' ? cancelRef : confirmRef).current?.focus();
+  }, [defaultFocus]);
 
   // Intercept arrows so focus stays trapped on the two stacked buttons and never
   // leaks to the grid behind the scrim. Confirm sits on top, cancel below, so Up
