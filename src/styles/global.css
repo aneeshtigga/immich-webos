@@ -717,6 +717,16 @@ select {
   line-height: 1;
   color: #fff;
 }
+.user-avatar {
+  position: relative;
+  overflow: hidden;
+}
+.user-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .rail-item--error {
   color: #ff6b6b;
 }
@@ -2324,6 +2334,14 @@ select {
   height: 100%;
   object-fit: cover;
 }
+/* A UserAvatar on a picker tile keeps the tile's vmin-sized circle (the generic
+   .user-initial is a fixed 34px, which would shrink the avatar and leave the
+   focus ring floating around it). */
+.picker-avatar.user-initial {
+  width: 16vmin;
+  height: 16vmin;
+  font-size: 7vmin;
+}
 .picker-add .picker-avatar {
   color: var(--muted);
   border: 2px dashed var(--muted);
@@ -2365,4 +2383,118 @@ select {
 }
 .picker-server-label {
   color: var(--muted);
+}
+
+/* ---------- Settings ---------- */
+.st-page {
+  height: 100%;
+  overflow-y: auto;
+  padding: 44px 56px 56px;
+}
+.st-head {
+  margin-bottom: 28px;
+}
+.st-title {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.st-sub {
+  margin: 6px 0 0;
+  font-size: 18px;
+  color: var(--muted);
+}
+.st-list {
+  max-width: 980px;
+}
+.st-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 24px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.st-row + .st-row {
+  margin-top: 12px;
+}
+.st-subrow {
+  margin-left: 28px;
+}
+.st-note {
+  margin-top: 12px;
+  margin-left: 28px;
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.08);
+  font-size: 15px;
+  color: var(--muted);
+}
+.st-note + .st-row {
+  margin-top: 12px;
+}
+.st-partner {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+.st-partner > * + * {
+  margin-left: 16px;
+}
+.st-avatar {
+  width: 42px;
+  height: 42px;
+  font-size: 19px;
+}
+.st-info {
+  flex: 1;
+  min-width: 0;
+  padding-right: 24px;
+}
+.st-label {
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.st-hint {
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--muted);
+}
+.st-opts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+.st-pill {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 16px;
+  font-weight: 500;
+  padding: 9px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.st-pill + .st-pill {
+  margin-left: 4px;
+}
+.st-pill:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+.st-pill.active {
+  color: #0a0a0a;
+  background: var(--accent);
+}
+.st-pill:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent);
 }

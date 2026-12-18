@@ -11,7 +11,16 @@
 // the cross-origin cookie auth path is unavailable. So we fetch them with the
 // Bearer header and turn the response into a blob: object URL (see media.ts).
 
-import { getServer, getAuthHeaders, getAuthQuery, getAuthKind } from '../auth/store';
+import {
+  getServer,
+  getAuthHeaders,
+  getAuthQuery,
+  getAuthKind,
+  getUser,
+  updateSessionUser,
+  type SessionUser,
+} from '../auth/store';
+import { getShowPartners, getHiddenPartnerIds } from '../settings';
 
 export interface LoginResponse {
   accessToken: string;
@@ -29,6 +38,7 @@ export interface TimeBucket {
 // /api/timeline/bucket returns columnar parallel arrays, not a list of objects.
 export interface BucketColumns {
   id: string[];
+  ownerId?: string[];
   ratio: number[];
   isImage: boolean[];
   isFavorite: boolean[];
@@ -158,6 +168,9 @@ export interface ApiKeyUser {
   userId: string;
   name: string;
   email: string;
+  avatarColor?: string;
+  profileImagePath?: string;
+  profileChangedAt?: string;
 }
 
 // Validate a personal API key and resolve the owning user. There's no "login"
@@ -175,8 +188,15 @@ export async function loginWithApiKey(
     const body = await res.text().catch(() => '');
     throw new ApiError(res.status, body || res.statusText);
   }
-  const u = (await res.json()) as { id: string; name: string; email: string };
-  return { userId: u.id, name: u.name, email: u.email };
+  const u = (await res.json()) as MyUser;
+  return {
+    userId: u.id,
+    name: u.name,
+    email: u.email,
+    avatarColor: u.avatarColor,
+    profileImagePath: u.profileImagePath,
+    profileChangedAt: u.profileChangedAt,
+  };
 }
 
 export async function logout(): Promise<void> {
@@ -197,6 +217,38 @@ export async function validateToken(): Promise<boolean> {
     return !!r.authStatus;
   } catch {
     return false;
+  }
+}
+
+export interface MyUser {
+  id: string;
+  name: string;
+  email: string;
+  avatarColor?: string;
+  profileImagePath?: string;
+  profileChangedAt?: string;
+}
+
+export async function getMyUser(): Promise<MyUser> {
+  return jsonReq<MyUser>('/users/me');
+}
+
+// Bring the active session, and the profile it was saved under, up to date
+// with /users/me. Sessions saved by older builds carry only id/name/email, so
+// without this their avatar stays a letter until the next sign-in. Resolves to
+// null when the server can't be reached.
+export async function refreshSessionUser(): Promise<SessionUser | null> {
+  try {
+    const me = await getMyUser();
+    return updateSessionUser({
+      name: me.name,
+      email: me.email,
+      avatarColor: me.avatarColor,
+      profileImagePath: me.profileImagePath,
+      profileChangedAt: me.profileChangedAt,
+    });
+  } catch {
+    return null;
   }
 }
 
@@ -291,10 +343,62 @@ async function resolveBucket(
   throw lastErr ?? new Error('bucket request failed');
 }
 
-// Default timeline query: own assets, exclude trashed. Order defaults to newest
-// first; callers pass the user's saved per-section direction.
+// Build an owner filter reflecting local Partner Sharing preferences:
+// own userId is always allowed, disabled partner IDs are excluded.
+function makeOwnerFilter(): (ownerId?: string) => boolean {
+  const showPartners = getShowPartners();
+  const myUserId = getUser()?.userId;
+  if (!showPartners) {
+    return (ownerId) => !ownerId || !myUserId || ownerId === myUserId;
+  }
+  const hidden = new Set(getHiddenPartnerIds());
+  if (hidden.size === 0) return () => true;
+  return (ownerId) => !ownerId || (!!myUserId && ownerId === myUserId) || !hidden.has(ownerId);
+}
+
+// Immich's /api/timeline/bucket returns a parallel `ownerId` column, so we
+// filter out locally hidden partners' assets here.
+function filterBucketColumns(cols: BucketColumns): BucketColumns {
+  if (!getShowPartners()) return cols;
+  const hidden = new Set(getHiddenPartnerIds());
+  if (hidden.size === 0) return cols;
+  const myUserId = getUser()?.userId;
+  const allow = (ownerId?: string) =>
+    !ownerId || (!!myUserId && ownerId === myUserId) || !hidden.has(ownerId);
+
+  if (Array.isArray(cols)) {
+    return (cols as Array<{ ownerId?: string }>).filter((a) => allow(a.ownerId)) as unknown as BucketColumns;
+  }
+  const owners = cols.ownerId;
+  if (!owners || !Array.isArray(cols.id)) return cols;
+
+  const keep: number[] = [];
+  for (let i = 0; i < cols.id.length; i++) {
+    if (allow(owners[i])) keep.push(i);
+  }
+  if (keep.length === cols.id.length) return cols;
+
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(cols) as (keyof BucketColumns)[]) {
+    const col = cols[key];
+    out[key] = Array.isArray(col) ? keep.map((i) => col[i]) : col;
+  }
+  return out as unknown as BucketColumns;
+}
+
+// Default timeline query: own + partner-sharing ("Show in timeline") assets,
+// exclude trashed. Order defaults to newest first; callers pass the user's
+// saved per-section direction.
+// Server constraint: Immich's /api/timeline/buckets only accepts a single userId
+// or boolean withPartners (no userIds[] subset filter), so bucket counts still
+// reflect all inTimeline partners when withPartners=true; per-partner exclusion
+// happens on each fetched /api/timeline/bucket via filterBucketColumns().
 export async function getTimelineBuckets(order: Order = 'desc'): Promise<TimeBucket[]> {
-  const q = qs({ isTrashed: 'false', order });
+  const q = qs({
+    isTrashed: 'false',
+    withPartners: getShowPartners() ? 'true' : undefined,
+    order,
+  });
   return jsonReq<TimeBucket[]>('/timeline/buckets?' + q);
 }
 
@@ -302,16 +406,21 @@ export async function getBucket(
   timeBucket: string,
   order: Order = 'desc',
 ): Promise<BucketColumns> {
-  return resolveBucket(timeBucket, (key) => {
+  const withPartners = getShowPartners() ? 'true' : undefined;
+  const cols = await resolveBucket(timeBucket, (key) => {
     const q = qs({
       timeBucket: key,
       isTrashed: 'false',
+      withPartners,
       order,
     });
     return jsonReq<BucketColumns>('/timeline/bucket?' + q);
   });
+  return filterBucketColumns(cols);
 }
 
+// Note: Immich's TimelineService rejects `withPartners=true` whenever
+// `isFavorite` is specified (HTTP 400), so favorites stay single-user.
 export async function getFavoriteBuckets(order: Order = 'desc'): Promise<TimeBucket[]> {
   const q = qs({ isTrashed: 'false', isFavorite: 'true', order });
   return jsonReq<TimeBucket[]>('/timeline/buckets?' + q);
@@ -330,6 +439,32 @@ export async function getFavoriteBucket(
     });
     return jsonReq<BucketColumns>('/timeline/bucket?' + q);
   });
+}
+
+// --- Partners ---
+
+export interface Partner {
+  id: string;
+  name: string;
+  email: string;
+  inTimeline?: boolean;
+  avatarColor?: string;
+  profileImagePath?: string;
+  profileChangedAt?: string;
+}
+
+export async function getPartners(): Promise<Partner[]> {
+  return jsonReq<Partner[]>('/partners?direction=shared-with');
+}
+
+export function userProfileImageUrl(
+  userId: string,
+  profileChangedAt?: string,
+  server = getServer(),
+): string {
+  const path = `${server}/api/users/${encodeURIComponent(userId)}/profile-image`;
+  const q = qs({ updatedAt: profileChangedAt || undefined });
+  return q ? `${path}?${q}` : path;
 }
 
 // --- Albums ---
@@ -372,6 +507,7 @@ export async function getAlbumBucket(
 
 interface AssetResponseDto {
   id: string;
+  ownerId?: string;
   type: string; // "IMAGE" | "VIDEO"
   duration: number | string | null; // string "HH:MM:SS" (v2) or integer ms (v3)
   fileCreatedAt?: string;
@@ -412,12 +548,18 @@ export async function smartSearch(query: string): Promise<import('./assets').Ass
 // Structured search by metadata facets (personIds, city, …). POST /search/metadata.
 async function metadataSearch(
   body: Record<string, unknown>,
+  filterByPartnerPrefs = false,
 ): Promise<import('./assets').Asset[]> {
   const res = await jsonReq<{ assets: { items: AssetResponseDto[] } }>(
     '/search/metadata',
     { method: 'POST', body: JSON.stringify({ ...TIMELINE_ONLY, ...body }) },
   );
-  return res.assets.items.map(mapAsset);
+  let items = res.assets.items;
+  if (filterByPartnerPrefs) {
+    const allowOwner = makeOwnerFilter();
+    items = items.filter((a) => allowOwner(a.ownerId));
+  }
+  return items.map(mapAsset);
 }
 
 // Assets by type (IMAGE/VIDEO), newest first. One request, so sparse types
@@ -425,7 +567,7 @@ async function metadataSearch(
 export async function searchByType(
   type?: 'IMAGE' | 'VIDEO',
 ): Promise<import('./assets').Asset[]> {
-  return metadataSearch(type ? { type } : {});
+  return metadataSearch(type ? { type } : {}, true);
 }
 
 // --- People ---

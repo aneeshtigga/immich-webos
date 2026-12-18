@@ -6,7 +6,7 @@ import { useRemote } from '../nav/useRemote';
 import { Key } from '../nav/keys';
 import { exitApp } from '../nav/exit';
 import { Icon } from '../components/Icon';
-import { colorFor, initialOf } from '../components/UserInitial';
+import { UserAvatar } from '../components/UserInitial';
 
 interface Props {
   onPicked: () => void; // active profile set + token valid -> Home
@@ -82,7 +82,16 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
             onMouseEnter={() => setFocused(p)}
             onClick={() => pick(p)}
           >
-            <Avatar profile={p} />
+            <UserAvatar
+              id={p.user.userId}
+              name={p.user.name}
+              email={p.user.email}
+              avatarColor={p.user.avatarColor}
+              profileImagePath={p.user.profileImagePath}
+              profileChangedAt={p.user.profileChangedAt}
+              source={p}
+              class="picker-avatar"
+            />
             <span class="picker-name">{p.user.name || p.user.email}</span>
           </button>
         ))}
@@ -108,21 +117,5 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
         </span>
       </div>
     </div>
-  );
-}
-
-// Immich profile picture, authed with the profile's own token (not the active
-// one) since every tile points at a different user/server. Falls back to the
-// initial when the user has no picture or the token is dead.
-function Avatar({ profile }: { profile: StoredProfile }) {
-  const [failed, setFailed] = useState(false);
-  const q = profile.authKind === 'apikey' ? 'apiKey' : 'sessionKey';
-  const src = `${profile.server}/api/users/${profile.user.userId}/profile-image?${q}=${encodeURIComponent(profile.token)}`;
-  const initial = initialOf(profile.user.name, profile.user.email);
-  return (
-    <span class="picker-avatar" style={{ background: colorFor(profile.user.userId) }}>
-      {initial}
-      {!failed && <img src={src} alt="" onError={() => setFailed(true)} />}
-    </span>
   );
 }

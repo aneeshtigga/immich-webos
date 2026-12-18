@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'preact/hooks';
 import { Icon } from './Icon';
-import { UserInitial } from './UserInitial';
+import { UserAvatar } from './UserInitial';
+import type { SessionUser } from '../auth/store';
 import { IconName } from './icons';
 import { ImmichLogo } from './ImmichLogo';
 import { isWebOS, checkForUpdate } from '../api/localRelay';
@@ -8,7 +9,7 @@ import pkg from '../../package.json';
 
 const APP_VERSION = 'v' + pkg.version;
 
-export type Route = 'timeline' | 'albums' | 'favorites' | 'search' | 'wallpaper';
+export type Route = 'timeline' | 'albums' | 'favorites' | 'search' | 'wallpaper' | 'settings';
 
 interface Item {
   route: Route;
@@ -22,13 +23,13 @@ const ITEMS: Item[] = [
   { route: 'albums', label: 'Albums', icon: 'albums' },
   { route: 'favorites', label: 'Favorites', icon: 'favorite' },
   { route: 'wallpaper', label: 'Wallpaper', icon: 'wallpaper' },
+  { route: 'settings', label: 'Settings', icon: 'settings' },
 ];
 
 interface Props {
   open: boolean;
   active: Route;
-  userName?: string;
-  userId?: string;
+  user?: SessionUser | null;
   onNavigate: (r: Route) => void;
   onLogout: () => void;
   // user row: click/Enter opens the account pill, pointer hover previews it
@@ -56,8 +57,7 @@ type UpdateStatus = 'idle' | 'checking' | 'upToDate' | 'installing' | 'error';
 export function Sidebar({
   open,
   active,
-  userName,
-  userId,
+  user,
   onNavigate,
   onLogout,
   onSwitchAccount,
@@ -159,8 +159,19 @@ export function Sidebar({
             onMouseEnter={(e) => onAccountsHover(e.currentTarget as HTMLElement)}
             onMouseLeave={onAccountsLeave}
           >
-            {userId ? <UserInitial id={userId} name={userName} /> : <Icon name="account" size={26} />}
-            <span class="rail-label">{userName || 'Account'}</span>
+            {user ? (
+              <UserAvatar
+                id={user.userId}
+                name={user.name}
+                email={user.email}
+                avatarColor={user.avatarColor}
+                profileImagePath={user.profileImagePath}
+                profileChangedAt={user.profileChangedAt}
+              />
+            ) : (
+              <Icon name="account" size={26} />
+            )}
+            <span class="rail-label">{user?.name || 'Account'}</span>
           </button>
           {isWebOS() && (
             <button

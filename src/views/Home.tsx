@@ -7,6 +7,7 @@ import {
   getAlbumBuckets,
   getAlbumBucket,
   logout,
+  refreshSessionUser,
   Album,
 } from '../api/client';
 import { clearSession, getUser } from '../auth/store';
@@ -27,6 +28,7 @@ import { Albums, AlbumsRestore } from './Albums';
 import { Search } from './Search';
 import { Fullscreen } from './Fullscreen';
 import { Wallpaper, resetWallpaperCaches } from './Wallpaper';
+import { Settings } from './Settings';
 import { AccountPill } from './AccountPill';
 import { getActiveProfileId, removeProfile } from '../auth/profiles';
 import { useRemote } from '../nav/useRemote';
@@ -72,7 +74,21 @@ export function Home({ onLogout }: { onLogout: () => void }) {
   const albumsRestore = useRef<AlbumsRestore | null>(null);
   const viewerRef = useRef(viewer);
   viewerRef.current = viewer;
-  const user = getUser();
+  const [user, setUser] = useState(getUser);
+  // A session saved before avatars were stored carries only id/name/email: pull
+  // the full record once so the sidebar shows the real profile picture and
+  // colour without needing a re-login.
+  useEffect(() => {
+    const current = getUser();
+    if (!current || current.avatarColor !== undefined) return;
+    let alive = true;
+    refreshSessionUser().then((u) => {
+      if (alive && u) setUser(u);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Per-section sort direction, seeded from the persisted preference. Held in
   // state so flipping it re-renders: the view wrapper's key includes the active
@@ -402,8 +418,7 @@ export function Home({ onLogout }: { onLogout: () => void }) {
       <Sidebar
         open={sidebarOpen}
         active={route}
-        userName={user?.name}
-        userId={user?.userId}
+        user={user}
         onNavigate={navigate}
         onLogout={requestLogout}
         onSwitchAccount={openAccounts}
@@ -522,6 +537,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
             <Search onOpen={openViewer} />
           ) : route === 'wallpaper' ? (
             <Wallpaper backRef={wallpaperBack} onFullscreen={setWpFullscreen} />
+          ) : route === 'settings' ? (
+            <Settings onShowPartnersChanged={resetWallpaperCaches} />
           ) : (
             <Albums
               order={sort.albums}

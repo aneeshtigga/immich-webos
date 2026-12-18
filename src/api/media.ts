@@ -107,9 +107,10 @@ function evict(): void {
   }
 }
 
-// One-off loaders for fullscreen image / video. Caller must revoke().
-export async function loadBlobUrl(url: string): Promise<string> {
-  return authedBlobUrl(url);
+// One-off loaders for fullscreen image / video. Caller must revoke(). Pass
+// `headers` to authenticate as someone other than the active session.
+export async function loadBlobUrl(url: string, headers?: Record<string, string>): Promise<string> {
+  return authedBlobUrl(url, headers);
 }
 
 export function revoke(objectUrl: string): void {
