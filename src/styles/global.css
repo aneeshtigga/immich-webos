@@ -1949,7 +1949,7 @@ select {
   left: 0;
   width: 100%;
   height: 100%;
-  contain: layout paint; /* isolate paint of the full-screen frame */
+  contain: layout; /* NOT paint: containment can clip webOS's hardware video plane */
 }
 /* Off-screen full-screen staging layer. Positioned out of view but NOT hidden
    (no display:none / visibility:hidden / opacity:0 — those let the engine skip
