@@ -8,6 +8,7 @@ import { fetchStations, Station } from '../api/radio';
 import { keepAwake } from '../api/screensaver';
 import { Icon } from '../components/Icon';
 import { aimAtFaces } from './faceCrop';
+import { useI18n, formatDate, MessageKey } from '../i18n';
 
 interface Props {
   assets: Asset[];
@@ -35,11 +36,11 @@ const SPEEDS = [
   { label: '10m', ms: 600000 },
 ];
 const DEFAULT_MS = SPEEDS[1].ms; // dwell per still (30s)
-const GENRES = [
-  { label: 'Ambient', tag: 'ambient' },
-  { label: 'Lofi', tag: 'lofi' },
-  { label: 'Jazz', tag: 'jazz' },
-  { label: 'Classical', tag: 'classical' },
+const GENRES: ReadonlyArray<{ labelKey: MessageKey; tag: string }> = [
+  { labelKey: 'wallpaper.genreAmbient', tag: 'ambient' },
+  { labelKey: 'wallpaper.genreLofi', tag: 'lofi' },
+  { labelKey: 'wallpaper.genreJazz', tag: 'jazz' },
+  { labelKey: 'wallpaper.genreClassical', tag: 'classical' },
 ];
 const WINDOW = 3; // stills prefetched ahead at original quality (TV bandwidth/RAM)
 const VIDEO_STALL_MS = 8000; // skip a video that hasn't produced a frame by now
@@ -75,6 +76,7 @@ interface Frame {
 // frame. Loops forever. Owns its own key listener; the shell disables its
 // remote handler while this is up.
 export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, onShuffleChange }: Props) {
+  const { t } = useI18n();
   const [i, setI] = useState(0);
   // Play order: `order` is a permutation of indices into assetsProp; `assets`
   // (used everywhere below) is the sequenced list the show walks. Sequential
@@ -124,7 +126,9 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   metaRef.current = meta;
   // pre-geocoded results keyed by asset id so transitions can compare old vs new
   // meta before the new image shows, clearing the caption only when it changes.
-  const geoCache = useRef(new Map<string, { loc: string | null; date: string }>());
+  // Only the place is cached: the date is formatted when the caption shows, so
+  // it follows a language change.
+  const geoCache = useRef(new Map<string, { loc: string | null }>());
   // the asset of the frame currently ON SCREEN (in the visible layer). The caption
   // keys off THIS, not the target index, so it only appears once the image has
   // actually loaded and been revealed — never over a still-loading frame.
@@ -478,14 +482,13 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
 
   const prefetchGeoFor = useCallback((a: Asset) => {
     if (geoCache.current.has(a.id)) return;
-    const date = fmtDate(a.createdAt);
     getAssetLocation(a.id)
       .then((r) => {
         const parts = [r.city, r.state, r.country].filter(Boolean) as string[];
         const deduped = parts.filter((p, k) => p !== parts[k - 1]);
-        geoCache.current.set(a.id, { loc: deduped.length ? deduped.join(', ') : null, date });
+        geoCache.current.set(a.id, { loc: deduped.length ? deduped.join(', ') : null });
       })
-      .catch(() => { geoCache.current.set(a.id, { loc: null, date }); });
+      .catch(() => { geoCache.current.set(a.id, { loc: null }); });
   }, []);
 
   // load + show the current asset, prefetch ahead, evict the rest
@@ -605,13 +608,14 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
 
     const cached = geoCache.current.get(shownAsset.id);
     if (cached) {
+      const nextMeta = { loc: cached.loc, date };
       // We already know the new meta. Clear the old caption now only when the
       // content is actually changing — same place/date stays visible throughout.
-      const newKey = `${cached.loc ?? ''}|${cached.date}`;
+      const newKey = `${nextMeta.loc ?? ''}|${nextMeta.date}`;
       const curKey = `${metaRef.current.loc ?? ''}|${metaRef.current.date}`;
       if (newKey !== curKey) setMeta({ loc: null, date: '' });
-      const t = window.setTimeout(() => { if (alive) setMeta(cached); }, CAPTION_DELAY_MS);
-      return () => { alive = false; window.clearTimeout(t); };
+      const timer = window.setTimeout(() => { if (alive) setMeta(nextMeta); }, CAPTION_DELAY_MS);
+      return () => { alive = false; window.clearTimeout(timer); };
     }
 
     // Not pre-geocoded yet — clear immediately (unknown whether same or different)
@@ -622,12 +626,11 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
     let delayed = false;
     const commit = () => {
       if (alive && resolved && delayed) {
-        const result = { loc, date };
-        geoCache.current.set(shownAsset.id, result);
-        setMeta(result);
+        geoCache.current.set(shownAsset.id, { loc });
+        setMeta({ loc, date });
       }
     };
-    const t = window.setTimeout(() => { delayed = true; commit(); }, CAPTION_DELAY_MS);
+    const timer = window.setTimeout(() => { delayed = true; commit(); }, CAPTION_DELAY_MS);
     getAssetLocation(shownAsset.id)
       .then((r) => {
         const parts = [r.city, r.state, r.country].filter(Boolean) as string[];
@@ -638,7 +641,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
       .finally(() => { resolved = true; commit(); });
     return () => {
       alive = false;
-      window.clearTimeout(t);
+      window.clearTimeout(timer);
     };
   }, [shownAsset?.id]);
 
@@ -710,7 +713,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
   const focusGenreBtn = useCallback((delta: number) => walk(genreBtns(), delta), []);
   const focusMusicBtn = useCallback(() => {
     barRef.current
-      ?.querySelector<HTMLButtonElement>('button[title="Background music"]')
+      ?.querySelector<HTMLButtonElement>('button[data-music-btn]')
       ?.focus();
   }, []);
 
@@ -952,7 +955,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
           {pill !== 'none' && (
             <span class="wp-player-pill">
               <Icon name={pill === 'paused' ? 'pause' : 'play'} size={22} />
-              {pill === 'paused' ? 'Paused' : 'Playing'}
+              {pill === 'paused' ? t('player.paused') : t('player.playing')}
             </span>
           )}
           {mode === 'photos' && <div
@@ -970,7 +973,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
                     class={'wp-speed-btn' + (g.tag === genre ? ' active' : '')}
                     onClick={() => selectGenre(g.tag)}
                   >
-                    {g.label}
+                    {t(g.labelKey)}
                   </button>
                 ))}
               </div>
@@ -979,14 +982,15 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
               <span class="wp-music-name">{stations[stIdx].name}</span>
             )}
             {musicOn && stations.length > 1 && (
-              <button class="wp-icon-btn" onClick={nextStation} title="Next station">
+              <button class="wp-icon-btn" onClick={nextStation} title={t('player.nextStation')}>
                 <Icon name="skipNext" size={22} />
               </button>
             )}
             <button
+              data-music-btn
               class={'wp-icon-btn' + (musicOn ? ' active' : '')}
               onClick={toggleMusic}
-              title="Background music"
+              title={t('player.backgroundMusic')}
             >
               <Icon name="music" size={22} />
             </button>
@@ -1007,7 +1011,7 @@ export function WallpaperPlayer({ assets: assetsProp, mode, onExit, onNearEnd, o
           <button
             class={'wp-icon-btn' + (mode === 'videos' ? ' wp-shuffle' : '') + (shuffle ? ' active' : '')}
             onClick={() => { toggleShuffle(); poke(); }}
-            title="Shuffle"
+            title={t('player.shuffle')}
           >
             <Icon name="shuffle" size={22} />
           </button>
@@ -1060,8 +1064,5 @@ function weightedShuffle<T>(a: T[], weight: (item: T) => number): void {
 }
 
 function fmtDate(iso: string): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return '';
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  return formatDate(iso, { year: 'numeric', month: 'long', day: 'numeric' });
 }

@@ -435,6 +435,8 @@ select {
   border: 2px solid rgba(255, 255, 255, 0.18);
   background: rgba(10, 10, 10, 0.75);
   color: var(--fg);
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 /* Login-method toggle (Email & Password / API key) — segmented control. */
@@ -498,6 +500,7 @@ select {
   border: none;
   background: var(--fg);
   color: #0a0a0a;
+  white-space: nowrap;
   margin-top: 0.7vmin;
 }
 .btn-demo {
@@ -508,6 +511,7 @@ select {
   border: 2px solid rgba(255, 255, 255, 0.18);
   background: transparent;
   color: var(--fg);
+  white-space: nowrap;
   cursor: pointer;
 }
 .login-error {
@@ -728,6 +732,7 @@ select {
    by the card anyway. */
 .rail-label {
   opacity: 0;
+  white-space: nowrap;
   transition: opacity 0.15s ease;
 }
 .rail.open .rail-label {
@@ -921,6 +926,7 @@ select {
   background: rgba(0, 0, 0, 0.55);
   padding: 2px 7px 2px 4px;
   border-radius: 6px;
+  white-space: nowrap;
 }
 /* gap shim: the duration is a bare text node (owl `> * + *` can't reach it),
    so space it off the play icon with a margin on the icon itself. */
@@ -1271,6 +1277,8 @@ select {
   border: 2px solid var(--surface-2);
   border-radius: 999px;
   padding: 8px 18px 8px 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .result-back > * + * {
   margin-left: 8px;
@@ -1458,6 +1466,8 @@ select {
   border: 2px solid transparent;
   border-radius: 10px;
   padding: 10px 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .fs-btn > * + * {
@@ -1525,6 +1535,8 @@ select {
   color: #ddd;
   min-width: 56px;
   text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .fs-seek {
   flex: 1;
@@ -1648,6 +1660,7 @@ select {
   -webkit-appearance: none;
   appearance: none;
   border-radius: 12px;
+  white-space: nowrap;
 }
 .confirm-btn--danger {
   background: #b3261e;
@@ -1721,6 +1734,8 @@ select {
   border: 2px solid transparent;
   border-radius: 10px;
   padding: 12px 22px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .errbox-btn:hover,
@@ -2050,6 +2065,8 @@ select {
   position: absolute;
   bottom: calc(100% + 12px);
   right: 0;
+  width: max-content;
+  white-space: nowrap;
 }
 .wp-music-name {
   max-width: 260px;
@@ -2062,6 +2079,7 @@ select {
 }
 .wp-icon-btn {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 40px;
@@ -2083,6 +2101,7 @@ select {
 /* speed selector, top-right */
 .wp-speed {
   display: flex;
+  flex: none;
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
@@ -2096,6 +2115,8 @@ select {
   font-weight: 400;
   padding: 8px 16px;
   border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .wp-speed-btn:hover {
@@ -2122,6 +2143,8 @@ select {
   color: #fff;
   font-size: 16px;
   font-weight: 400;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .wp-player-count {
   position: absolute;
@@ -2132,6 +2155,7 @@ select {
   background: rgba(0, 0, 0, 0.5);
   color: #fff;
   font-size: 16px;
+  white-space: nowrap;
 }
 
 /* ---------- Account pill (sidebar user row) ---------- */

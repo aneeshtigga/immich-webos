@@ -20,11 +20,13 @@ import {
 } from '../api/deviceAuth';
 import { QRCode } from '../components/QRCode';
 import { startLocalRelay, isWebOS } from '../api/localRelay';
+import { useI18n } from '../i18n';
 
 // Login screen. Server URL is prefilled (see auth/store DEFAULT_SERVER) so the
 // common case is just email + password. On-screen keyboard is the webOS system
 // keyboard, triggered automatically when a text input gains focus.
 export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () => void }) {
+  const { t } = useI18n();
   const [server, setServer] = useState(getServer());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -79,7 +81,7 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
           restartTimer = window.setTimeout(() => begin(issuer), 0); // fresh code
           return;
         }
-        setQrError('Phone sign-in unavailable. Use the form.');
+        setQrError(t('login.qrUnavailable'));
       }
     };
 
@@ -203,11 +205,11 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
     } catch (err: any) {
       const status = err?.status;
       const badCreds =
-        mode === 'apikey' ? 'Invalid API key.' : 'Wrong email or password.';
+        mode === 'apikey' ? t('login.invalidApiKey') : t('login.wrongCredentials');
       setError(
         status === 401
           ? badCreds
-          : `Could not reach server. Check the URL and that the TV is on the same network. (${err?.message || 'network error'})`,
+          : t('login.networkError', { detail: err?.message || t('login.networkErrorFallback') }),
       );
     } finally {
       setBusy(false);
@@ -223,11 +225,11 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
             <span class="login-brand-name">immich <span class="login-brand-platform">webOS</span></span>
           </div>
         </div>
-        <h1 class="login-heading">Sign in to your server</h1>
-        <p class="login-sub">Choose how you'd like to connect to your Immich server.</p>
+        <h1 class="login-heading">{t('login.heading')}</h1>
+        <p class="login-sub">{t('login.subtitle')}</p>
         <form ref={formRef} class="login-form" onSubmit={submit}>
         <label class="field">
-          <span>Server URL</span>
+          <span>{t('login.serverUrl')}</span>
           <input
             data-focusable
             class="focusable input"
@@ -268,7 +270,7 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
             onKeyDown={onFieldKey}
           >
             <Icon name="account" size={26} />
-            <span>Email &amp; Password</span>
+            <span>{t('login.modePassword')}</span>
           </button>
           <button
             type="button"
@@ -278,13 +280,13 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
             onKeyDown={onFieldKey}
           >
             <Icon name="key" size={26} />
-            <span>API Key</span>
+            <span>{t('login.modeApiKey')}</span>
           </button>
         </div>
         {mode === 'password' ? (
           <>
             <label class="field">
-              <span>Email</span>
+              <span>{t('login.email')}</span>
               <input
                 data-focusable
                 class="focusable input"
@@ -296,7 +298,7 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
               />
             </label>
             <label class="field">
-              <span>Password</span>
+              <span>{t('login.password')}</span>
               <input
                 data-focusable
                 class="focusable input"
@@ -310,13 +312,13 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
           </>
         ) : (
           <label class="field">
-            <span>API key</span>
+            <span>{t('login.apiKey')}</span>
             <input
               data-focusable
               class="focusable input"
               type="text"
               value={apiKey}
-              placeholder="Settings → API Keys in Immich"
+              placeholder={t('login.apiKeyPlaceholder')}
               onInput={(e) => setApiKey((e.target as HTMLInputElement).value)}
               onKeyDown={onFieldKey}
               onFocus={onFieldFocus}
@@ -331,7 +333,7 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
           disabled={busy}
           onKeyDown={onFieldKey}
         >
-          {busy ? 'Signing in…' : 'Sign in'}
+          {busy ? t('login.signingIn') : t('login.signIn')}
         </button>
         <button
           data-focusable
@@ -340,7 +342,7 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
           onClick={fillDemo}
           onKeyDown={onFieldKey}
         >
-          Use demo account
+          {t('login.useDemo')}
         </button>
         </form>
       </div>
@@ -353,11 +355,11 @@ export function Login({ onLogin, onBack }: { onLogin: () => void; onBack?: () =>
             <>
               <QRCode value={device.verification_uri_complete} />
               <p class="login-qr-hint">
-                Scan QR code or go to
+                {t('login.qrScanOrGoTo')}
                 <br />
                 <strong>{device.verification_uri.replace(/^https?:\/\//, '')}</strong>
               </p>
-              <p class="login-qr-enter">Enter the code</p>
+              <p class="login-qr-enter">{t('login.qrEnterCode')}</p>
               <p class="login-qr-code">{device.user_code}</p>
             </>
           ) : (

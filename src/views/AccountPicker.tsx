@@ -7,6 +7,7 @@ import { Key } from '../nav/keys';
 import { exitApp } from '../nav/exit';
 import { Icon } from '../components/Icon';
 import { colorFor, initialOf } from '../components/UserInitial';
+import { useI18n } from '../i18n';
 
 interface Props {
   onPicked: () => void; // active profile set + token valid -> Home
@@ -19,6 +20,7 @@ interface Props {
 // so a single Enter keeps the old one-press launch. The focused account's full
 // server address shows once under the row (tile width would truncate it).
 export function AccountPicker({ onPicked, onAddAccount }: Props) {
+  const { t } = useI18n();
   const [profiles, setProfiles] = useState(getProfiles());
   const [busyId, setBusyId] = useState<string | null>(null);
   const [focused, setFocused] = useState<StoredProfile | null>(null);
@@ -71,7 +73,7 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
 
   return (
     <div class="picker">
-      <h1 class="picker-title">Who's watching?</h1>
+      <h1 class="picker-title">{t('accounts.whosWatching')}</h1>
       <div class="picker-row" ref={rowRef}>
         {profiles.map((p) => (
           <button
@@ -96,7 +98,7 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
           <span class="picker-avatar">
             <Icon name="add" size={48} />
           </span>
-          <span class="picker-name">Add account</span>
+          <span class="picker-name">{t('accounts.addAccount')}</span>
         </button>
       </div>
       {/* keeps its height when empty so the row doesn't shift on Add account */}
@@ -104,7 +106,7 @@ export function AccountPicker({ onPicked, onAddAccount }: Props) {
       <div class={'picker-server' + (focused ? '' : ' empty')}>
         <Icon name="server" size={24} />
         <span>
-          <span class="picker-server-label">Server:</span> {focused?.server ?? ''}
+          <span class="picker-server-label">{t('accounts.serverLabel')}</span> {focused?.server ?? ''}
         </span>
       </div>
     </div>

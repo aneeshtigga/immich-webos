@@ -3,6 +3,7 @@ import { getAlbums, Album } from '../api/client';
 import { loadThumb } from '../api/media';
 import { focus } from '../nav/focus';
 import { EmptyState } from '../components/EmptyState';
+import { useI18n } from '../i18n';
 
 // Where the list was when the user opened an album, so returning restores the
 // scroll position + focus instead of jumping back to the top.
@@ -24,6 +25,7 @@ export function Albums({
   onRestored?: () => void;
   order?: 'asc' | 'desc';
 }) {
+  const { t } = useI18n();
   const [albums, setAlbums] = useState<Album[]>([]);
   const [fetched, setFetched] = useState(false);
   const [error, setError] = useState('');
@@ -40,7 +42,7 @@ export function Albums({
         }),
       )
       .then(setAlbums)
-      .catch((e) => setError(e?.message || 'Failed to load albums'))
+      .catch((e) => setError(e?.message || t('albums.loadError')))
       .finally(() => setFetched(true));
   }, [order]);
 
@@ -64,11 +66,11 @@ export function Albums({
   if (!albums.length) {
     return fetched ? (
       <EmptyState
-        title="No albums yet"
-        hint="Create an album in the Immich mobile or web app and it'll show up here."
+        title={t('albums.emptyTitle')}
+        hint={t('albums.emptyHint')}
       />
     ) : (
-      <div class="msg">Loading…</div>
+      <div class="msg">{t('common.loading')}</div>
     );
   }
 
@@ -82,6 +84,7 @@ export function Albums({
 }
 
 function AlbumCard({ album, onSelect }: { album: Album; onSelect: () => void }) {
+  const { t } = useI18n();
   const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,8 +111,8 @@ function AlbumCard({ album, onSelect }: { album: Album; onSelect: () => void }) 
       <div class="album-meta">
         <div class="album-name">{album.albumName}</div>
         <div class="album-count">
-          {album.assetCount} item{album.assetCount === 1 ? '' : 's'}
-          {album.shared ? ' · shared' : ''}
+          {t(album.assetCount === 1 ? 'albums.itemOne' : 'albums.itemOther', { count: album.assetCount })}
+          {album.shared ? t('albums.sharedSuffix') : ''}
         </div>
       </div>
     </button>

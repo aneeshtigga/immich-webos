@@ -5,6 +5,7 @@ import { getPreview, peekPreview, pinPreview, prefetchPreviews } from '../api/pr
 import { videoStreamUrl, originalStreamUrl, getAssetLocation } from '../api/client';
 import { Key, isBack, dirFromKey } from '../nav/keys';
 import { Icon } from '../components/Icon';
+import { useI18n } from '../i18n';
 import {
   getLivePlay,
   setLivePlay,
@@ -56,6 +57,7 @@ function clampPan(x: number, y: number, z: number): { x: number; y: number } {
 // On-screen buttons are clickable with the LG magic-remote pointer; the d-pad
 // keeps fixed media semantics rather than moving focus between buttons.
 export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
+  const { t } = useI18n();
   const [i, setI] = useState(index);
   const [imgSrc, setImgSrc] = useState<string | null>(null);
   const [imgReady, setImgReady] = useState(false);
@@ -566,7 +568,7 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
       {/* media */}
       {isVideo ? (
         videoErr && quality === 'original' ? (
-          <div class="msg error">This video format is not supported on this TV.</div>
+          <div class="msg error">{t('viewer.videoUnsupported')}</div>
         ) : (
           <video
             ref={videoRef}
@@ -674,9 +676,9 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
         <div class="fs-top">
           {/* hide Back while zoomed so the d-pad/pointer drive the zoom */}
           {zoom === 1 && (
-            <button class="fs-btn" onClick={() => onClose(i)} title="Back to grid">
+            <button class="fs-btn" onClick={() => onClose(i)} title={t('viewer.backToGrid')}>
               <Icon name="back" size={28} />
-              <span>Back</span>
+              <span>{t('viewer.back')}</span>
             </button>
           )}
           <div class="fs-top-right">
@@ -685,15 +687,15 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
               <button
                 class={'fs-btn round' + (livePlay ? ' active' : '')}
                 onClick={toggleLivePlay}
-                title={livePlay ? 'Live play on' : 'Live play off'}
+                title={livePlay ? t('viewer.livePlayOn') : t('viewer.livePlayOff')}
               >
                 <Icon name="live" size={28} />
               </button>
             )}
             {isVideo && (
-              <button class="fs-btn" onClick={cycleQuality} title="Video quality">
+              <button class="fs-btn" onClick={cycleQuality} title={t('viewer.videoQuality')}>
                 <Icon name="hd" size={26} />
-                <span>{quality === 'original' ? 'Original' : 'Transcoded'}</span>
+                <span>{quality === 'original' ? t('quality.original') : t('quality.transcoded')}</span>
               </button>
             )}
           </div>
@@ -701,12 +703,12 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
 
         {/* side nav arrows — hidden while zoomed (arrows pan the photo) */}
         {zoom === 1 && !atStart && (
-          <button class="fs-arrow left" onClick={() => go(-1)} title="Previous">
+          <button class="fs-arrow left" onClick={() => go(-1)} title={t('viewer.previous')}>
             <Icon name="chevronLeft" size={48} />
           </button>
         )}
         {zoom === 1 && !atEnd && (
-          <button class="fs-arrow right" onClick={() => go(1)} title="Next">
+          <button class="fs-arrow right" onClick={() => go(1)} title={t('viewer.next')}>
             <Icon name="chevronRight" size={48} />
           </button>
         )}
