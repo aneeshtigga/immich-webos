@@ -4,6 +4,7 @@ import { UserInitial } from './UserInitial';
 import { IconName } from './icons';
 import { ImmichLogo } from './ImmichLogo';
 import { isWebOS, checkForUpdate } from '../api/localRelay';
+import { useI18n, LocaleSetting, MessageKey } from '../i18n';
 import pkg from '../../package.json';
 
 const APP_VERSION = 'v' + pkg.version;
@@ -12,17 +13,26 @@ export type Route = 'timeline' | 'albums' | 'favorites' | 'search' | 'wallpaper'
 
 interface Item {
   route: Route;
-  label: string;
+  labelKey: MessageKey;
   icon: IconName;
 }
 
 const ITEMS: Item[] = [
-  { route: 'timeline', label: 'Photos', icon: 'photos' },
-  { route: 'search', label: 'Search', icon: 'search' },
-  { route: 'albums', label: 'Albums', icon: 'albums' },
-  { route: 'favorites', label: 'Favorites', icon: 'favorite' },
-  { route: 'wallpaper', label: 'Wallpaper', icon: 'wallpaper' },
+  { route: 'timeline', labelKey: 'nav.photos', icon: 'photos' },
+  { route: 'search', labelKey: 'nav.search', icon: 'search' },
+  { route: 'albums', labelKey: 'nav.albums', icon: 'albums' },
+  { route: 'favorites', labelKey: 'nav.favorites', icon: 'favorite' },
+  { route: 'wallpaper', labelKey: 'nav.wallpaper', icon: 'wallpaper' },
 ];
+
+// The language row has no settings page to live on, so it cycles through the
+// choices on each press: Auto -> English -> 简体中文 -> Auto.
+const LOCALE_ORDER: LocaleSetting[] = ['auto', 'en', 'zh-CN'];
+const LOCALE_LABEL_KEY: Record<LocaleSetting, MessageKey> = {
+  auto: 'language.auto',
+  en: 'language.en',
+  'zh-CN': 'language.zhCN',
+};
 
 interface Props {
   open: boolean;
@@ -64,29 +74,34 @@ export function Sidebar({
   onAccountsHover,
   onAccountsLeave,
 }: Props) {
+  const { t, setting, setLocale } = useI18n();
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
   const [updateLabel, setUpdateLabel] = useState(APP_VERSION);
+
+  const cycleLocale = () => {
+    setLocale(LOCALE_ORDER[(LOCALE_ORDER.indexOf(setting) + 1) % LOCALE_ORDER.length]);
+  };
 
   const handleUpdate = async () => {
     if (updateStatus === 'checking') return;
     setUpdateStatus('checking');
-    setUpdateLabel('Checking...');
+    setUpdateLabel(t('sidebar.checkingUpdate'));
     const result = await checkForUpdate();
     if ('error' in result) {
       setUpdateLabel(result.error.slice(0, 28));
       setUpdateStatus('error');
       setTimeout(() => { setUpdateStatus('idle'); setUpdateLabel(APP_VERSION); }, 4000);
     } else if ('upToDate' in result) {
-      setUpdateLabel('Up to date');
+      setUpdateLabel(t('sidebar.upToDate'));
       setUpdateStatus('upToDate');
       setTimeout(() => { setUpdateStatus('idle'); setUpdateLabel(APP_VERSION); }, 3000);
     } else {
       if (result.latestVersion === pkg.version) {
-        setUpdateLabel('Up to date');
+        setUpdateLabel(t('sidebar.upToDate'));
         setUpdateStatus('upToDate');
         setTimeout(() => { setUpdateStatus('idle'); setUpdateLabel(APP_VERSION); }, 3000);
       } else {
-        setUpdateLabel('v' + result.latestVersion + ' available');
+        setUpdateLabel(t('sidebar.updateAvailable', { version: result.latestVersion }));
         setUpdateStatus('upToDate');
       }
     }
@@ -145,7 +160,7 @@ export function Sidebar({
               onClick={() => onNavigate(it.route)}
             >
               <Icon name={it.icon} size={26} />
-              <span class="rail-label">{it.label}</span>
+              <span class="rail-label">{t(it.labelKey)}</span>
             </button>
           ))}
         </nav>
@@ -160,7 +175,7 @@ export function Sidebar({
             onMouseLeave={onAccountsLeave}
           >
             {userId ? <UserInitial id={userId} name={userName} /> : <Icon name="account" size={26} />}
-            <span class="rail-label">{userName || 'Account'}</span>
+            <span class="rail-label">{userName || t('sidebar.account')}</span>
           </button>
           {isWebOS() && (
             <button
@@ -175,10 +190,21 @@ export function Sidebar({
           <button
             {...navAttrs}
             class="rail-item focusable"
+            onClick={cycleLocale}
+            title={t('language.autoHint')}
+          >
+            <Icon name="translate" size={26} />
+            <span class="rail-label">
+              {t('sidebar.language')}: {t(LOCALE_LABEL_KEY[setting])}
+            </span>
+          </button>
+          <button
+            {...navAttrs}
+            class="rail-item focusable"
             onClick={onLogout}
           >
             <Icon name="logout" size={26} />
-            <span class="rail-label">Sign out</span>
+            <span class="rail-label">{t('sidebar.signOut')}</span>
           </button>
         </div>
       </div>

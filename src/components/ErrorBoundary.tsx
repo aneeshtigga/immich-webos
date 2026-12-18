@@ -1,4 +1,5 @@
 import { Component, ComponentChildren } from 'preact';
+import { subscribeLocale, t } from '../i18n';
 
 // Without this, any thrown error unmounts the whole Preact tree and the TV just
 // shows a black screen with no clue what happened (webOS has no visible console).
@@ -28,7 +29,7 @@ interface State {
 }
 
 function messageOf(err: unknown): string {
-  if (err == null) return 'Unknown error';
+  if (err == null) return t('error.unknown');
   if (err instanceof Error) return `${err.name}: ${err.message}`;
   if (typeof err === 'string') return err;
   try {
@@ -44,6 +45,7 @@ function stackOf(err: unknown): string | null {
 
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null, stack: null, fatal: false };
+  private unsubLocale: (() => void) | null = null;
 
   static getDerivedStateFromError(err: unknown): Partial<State> {
     return { error: messageOf(err), stack: stackOf(err), fatal: true };
@@ -57,6 +59,7 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidMount() {
     window.addEventListener('error', this.onError);
     window.addEventListener('unhandledrejection', this.onRejection);
+    this.unsubLocale = subscribeLocale(() => this.forceUpdate());
     reporter = (err) => {
       if (this.state.fatal) return;
       console.error('[immich-webos] reported error:', err);
@@ -67,6 +70,8 @@ export class ErrorBoundary extends Component<Props, State> {
   componentWillUnmount() {
     window.removeEventListener('error', this.onError);
     window.removeEventListener('unhandledrejection', this.onRejection);
+    this.unsubLocale?.();
+    this.unsubLocale = null;
     reporter = null;
   }
 
@@ -93,21 +98,21 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <div class="errbox" role="alert">
         <div class="errbox-inner">
-          <h1 class="errbox-title">Something went wrong</h1>
+          <h1 class="errbox-title">{t('error.title')}</h1>
           <p class="errbox-msg">{this.state.error}</p>
           {this.state.stack && <pre class="errbox-stack">{this.state.stack}</pre>}
           <div class="errbox-actions">
             <button class="errbox-btn focusable" onClick={this.reload}>
-              Reload app
+              {t('error.reload')}
             </button>
             {!this.state.fatal && (
               <button class="errbox-btn focusable" onClick={this.dismiss}>
-                Dismiss
+                {t('error.dismiss')}
               </button>
             )}
           </div>
           <p class="errbox-hint">
-            If you're reporting this, a photo of this screen helps a lot.
+            {t('error.hint')}
           </p>
         </div>
       </div>

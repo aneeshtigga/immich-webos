@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { useRemote } from '../nav/useRemote';
 import { Key } from '../nav/keys';
+import { useI18n } from '../i18n';
 
 interface Props {
   title: string;
@@ -25,11 +26,12 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
-  cancelLabel = 'Cancel',
+  cancelLabel,
   destructive,
   onConfirm,
   onCancel,
 }: Props) {
+  const { t } = useI18n();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
 
@@ -76,7 +78,7 @@ export function ConfirmDialog({
             class="confirm-btn focusable"
             onClick={onCancel}
           >
-            {cancelLabel}
+            {cancelLabel ?? t('common.cancel')}
           </button>
         </div>
       </div>

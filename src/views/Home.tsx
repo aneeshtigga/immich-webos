@@ -32,6 +32,7 @@ import { getActiveProfileId, removeProfile } from '../auth/profiles';
 import { useRemote } from '../nav/useRemote';
 import { setRoot, focusables, focus, elementInViewport, focusVisibleContent } from '../nav/focus';
 import { exitApp } from '../nav/exit';
+import { useI18n } from '../i18n';
 
 interface Viewer {
   assets: Asset[];
@@ -44,6 +45,7 @@ interface Viewer {
 // returns focus to the content. Back closes viewer, then open album, then
 // collapses the sidebar.
 export function Home({ onLogout }: { onLogout: () => void }) {
+  const { t } = useI18n();
   const [route, setRoute] = useState<Route>('timeline');
   const [album, setAlbum] = useState<Album | null>(null);
   const [viewer, setViewer] = useState<Viewer | null>(null);
@@ -146,7 +148,7 @@ export function Home({ onLogout }: { onLogout: () => void }) {
     const next = !overlayHidden;
     setOverlayHidden(next);
     setOverlayHiddenState(next);
-    flashToast(next ? 'Player overlay will be hidden' : 'Player overlay will be shown');
+    flashToast(next ? t('home.overlayHiddenToast') : t('home.overlayShownToast'));
   };
 
   // open the sidebar and focus its currently-active tab
@@ -412,9 +414,9 @@ export function Home({ onLogout }: { onLogout: () => void }) {
       />
       {confirmLogout && (
         <ConfirmDialog
-          title="Sign out?"
-          message="You'll need to sign in again to view your photos."
-          confirmLabel="Sign out"
+          title={t('home.signOutTitle')}
+          message={t('home.signOutMessage')}
+          confirmLabel={t('home.signOutConfirm')}
           destructive
           onConfirm={doLogout}
           onCancel={cancelLogout}
@@ -441,8 +443,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
             data-header-nav
             class={'sort-btn focusable' + (sortHidden ? ' hidden' : '')}
             onClick={toggleSort}
-            aria-label={sort[section] === 'asc' ? 'Oldest first' : 'Newest first'}
-            title={sort[section] === 'asc' ? 'Oldest first' : 'Newest first'}
+            aria-label={sort[section] === 'asc' ? t('home.oldestFirst') : t('home.newestFirst')}
+            title={sort[section] === 'asc' ? t('home.oldestFirst') : t('home.newestFirst')}
           >
             <Icon name={sort[section] === 'asc' ? 'sortAsc' : 'sortDesc'} size={28} />
           </button>
@@ -456,8 +458,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
             data-header-nav
             class={'overlay-btn focusable' + (sortHidden ? ' hidden' : '')}
             onClick={toggleOverlay}
-            aria-label={overlayHidden ? 'Show player overlay' : 'Hide player overlay'}
-            title={overlayHidden ? 'Show player overlay' : 'Hide player overlay'}
+            aria-label={overlayHidden ? t('home.showOverlay') : t('home.hideOverlay')}
+            title={overlayHidden ? t('home.showOverlay') : t('home.hideOverlay')}
           >
             <Icon name={overlayHidden ? 'eyeOff' : 'eye'} size={28} />
           </button>
@@ -478,15 +480,15 @@ export function Home({ onLogout }: { onLogout: () => void }) {
                   data-header-nav
                   class="album-back focusable"
                   onClick={() => setAlbum(null)}
-                  aria-label="Back to albums"
+                  aria-label={t('home.backToAlbums')}
                 >
                   <Icon name="back" size={28} />
                 </button>
                 <div class="album-header-text">
                   <h1 class="album-title">{album.albumName}</h1>
                   <div class="album-subtitle">
-                    {album.assetCount} item{album.assetCount === 1 ? '' : 's'}
-                    {album.shared ? ' · shared' : ''}
+                    {t(album.assetCount === 1 ? 'albums.itemOne' : 'albums.itemOther', { count: album.assetCount })}
+                    {album.shared ? t('albums.sharedSuffix') : ''}
                   </div>
                 </div>
               </header>
@@ -505,8 +507,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
               onOpen={openViewer}
               loadNextUnloaded={loadNextRef}
               onAssetsChange={handleAssetsChange}
-              emptyLabel="No photos yet"
-              emptyHint="Upload photos from the Immich mobile or web app and they'll show up here."
+              emptyLabel={t('timeline.emptyTitle')}
+              emptyHint={t('timeline.emptyHint')}
             />
           ) : route === 'favorites' ? (
             <PhotoGrid
@@ -515,8 +517,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
               onOpen={openViewer}
               loadNextUnloaded={loadNextRef}
               onAssetsChange={handleAssetsChange}
-              emptyLabel="No favorites yet"
-              emptyHint="Open a photo and tap the heart to favorite it. Favorites appear here."
+              emptyLabel={t('favorites.emptyTitle')}
+              emptyHint={t('favorites.emptyHint')}
             />
           ) : route === 'search' ? (
             <Search onOpen={openViewer} />

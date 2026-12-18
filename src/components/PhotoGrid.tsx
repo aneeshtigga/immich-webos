@@ -7,6 +7,7 @@ import { bucketObserver, setLazyRoot } from './lazyObserver';
 import { justify, targetRowHeight, GRID_GAP as GAP } from './justified';
 import { reportError } from './ErrorBoundary';
 import { EmptyState } from './EmptyState';
+import { useI18n, formatDate } from '../i18n';
 
 const DAY_SEP = 5; // px gap inserted between day-groups on a shared row
 const MIN_LABEL_WIDTH = 230; // min px between consecutive day labels (prevents collision)
@@ -39,6 +40,7 @@ interface Props {
 // loaders; literals for the rest), so a re-render with the same view is a
 // no-op here instead of an 800ms+ diff of every thumbnail vnode.
 export const PhotoGrid = memo(function PhotoGrid({ loadBuckets, loadBucket, onOpen, loadNextUnloaded, onAssetsChange, emptyLabel, emptyHint }: Props) {
+  const { t } = useI18n();
   const [buckets, setBuckets] = useState<TimeBucket[]>([]);
   const [fetched, setFetched] = useState(false); // bucket list resolved (may be empty)
   const [loaded, setLoaded] = useState<Record<string, Asset[]>>({});
@@ -80,7 +82,7 @@ export const PhotoGrid = memo(function PhotoGrid({ loadBuckets, loadBucket, onOp
       loadingRef.current.add(tb);
       loadBucket(tb)
         .then((cols) => setLoaded((m) => ({ ...m, [tb]: flattenBucket(cols) })))
-        .catch((e) => reportError(new Error(`Failed to load bucket ${tb}: ${describeError(e)}`)))
+        .catch((e) => reportError(new Error(t('grid.loadBucketError', { bucket: tb, detail: describeError(e) }))))
         .finally(() => loadingRef.current.delete(tb));
     },
     [loadBucket],
@@ -95,7 +97,7 @@ export const PhotoGrid = memo(function PhotoGrid({ loadBuckets, loadBucket, onOp
         // immediately without waiting for observer ticks.
         if (b.length > 0) ensureBucket(b[0].timeBucket);
       })
-      .catch((e) => setError(e?.message || 'Failed to load timeline'))
+      .catch((e) => setError(e?.message || t('grid.loadTimelineError')))
       .finally(() => setFetched(true));
   }, [loadBuckets, ensureBucket]);
 
@@ -146,9 +148,9 @@ export const PhotoGrid = memo(function PhotoGrid({ loadBuckets, loadBucket, onOp
   if (error) return <div class="msg error">{error}</div>;
   if (!buckets.length) {
     return fetched ? (
-      <EmptyState title={emptyLabel ?? 'Nothing here yet'} hint={emptyHint} />
+      <EmptyState title={emptyLabel ?? t('grid.emptyDefault')} hint={emptyHint} />
     ) : (
-      <div class="msg">Loading…</div>
+      <div class="msg">{t('common.loading')}</div>
     );
   }
 
@@ -194,6 +196,7 @@ const BucketSection = memo(function BucketSection({
   ensureBucket: (tb: string) => void;
   onOpen: (tb: string, localIdx: number) => void;
 }) {
+  useI18n(); // re-render the section when the language changes (dates are formatted here)
   const ref = useRef<HTMLDivElement>(null);
   const tb = bucket.timeBucket;
 
@@ -360,7 +363,7 @@ function formatDay(key: string): string {
   if (!y || !m || !d) return key;
   const date = new Date(y, m - 1, d);
   if (isNaN(date.getTime())) return key;
-  return date.toLocaleDateString(undefined, {
+  return formatDate(date, {
     weekday: 'short',
     year: 'numeric',
     month: 'long',
@@ -369,7 +372,6 @@ function formatDay(key: string): string {
 }
 
 function formatBucket(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+  const formatted = formatDate(iso, { year: 'numeric', month: 'long' });
+  return formatted || iso;
 }

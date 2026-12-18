@@ -14,6 +14,7 @@ import { loadThumb, loadPersonThumb } from '../api/media';
 import { Thumb } from '../components/Thumb';
 import { justify, targetRowHeight, GRID_GAP } from '../components/justified';
 import { Icon } from '../components/Icon';
+import { useI18n } from '../i18n';
 
 // Escape a string for safe use inside a CSS attribute selector. Place values
 // (city names) can contain spaces, quotes, or diacritics. Falls back to a
@@ -29,6 +30,7 @@ function cssEscape(s: string): string {
 // Selecting a person or place runs a metadata search and shows the results in
 // the shared justified grid; clearing returns to the browse view.
 export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) => void }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Asset[] | null>(null);
   const [resultLabel, setResultLabel] = useState('');
@@ -61,7 +63,7 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
     try {
       setResults(await fn());
     } catch (err: any) {
-      setError(err?.message || 'Search failed');
+      setError(err?.message || t('search.failed'));
       setResults([]);
     } finally {
       setBusy(false);
@@ -168,7 +170,7 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
           data-wide
           class="focusable searchbar-input"
           type="text"
-          placeholder="Search your photos…"
+          placeholder={t('search.placeholder')}
           value={query}
           onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
           onKeyDown={onInputKey}
@@ -178,7 +180,7 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
             data-focusable
             type="button"
             class="focusable searchbar-clear"
-            title="Clear search text"
+            title={t('search.clearTitle')}
             onClick={() => {
               // clear only the text field; leave any results visible. The X
               // unmounts once the query is empty, so move focus back to the
@@ -198,7 +200,7 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
         <div class="search-browse">
           {people.length > 0 && (
             <section class="browse-section">
-              <h2 class="browse-title">People</h2>
+              <h2 class="browse-title">{t('search.people')}</h2>
               <div class="people-row">
                 {people.map((p) => (
                   <PersonChip
@@ -216,7 +218,7 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
 
           {places.length > 0 && (
             <section class="browse-section">
-              <h2 class="browse-title">Places</h2>
+              <h2 class="browse-title">{t('search.places')}</h2>
               <div class="places-grid">
                 {places.map((pl) => (
                   <PlaceCard
@@ -233,7 +235,7 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
           )}
 
           {!people.length && !places.length && (
-            <div class="msg">Type above to search your photos.</div>
+            <div class="msg">{t('search.typeToSearch')}</div>
           )}
         </div>
       ) : (
@@ -246,13 +248,13 @@ export function Search({ onOpen }: { onOpen: (assets: Asset[], index: number) =>
                 onClick={clearResults}
               >
                 <Icon name="back" size={24} />
-                <span>Search</span>
+                <span>{t('search.backLabel')}</span>
               </button>
               <h2 class="result-title">{resultLabel}</h2>
             </div>
           )}
           {results && !results.length && !busy && (
-            <div class="msg">No results for “{resultLabel}”.</div>
+            <div class="msg">{t('search.noResults', { query: resultLabel })}</div>
           )}
           <div class="grid-scroll">
             {rows.map((row, ri) => (
