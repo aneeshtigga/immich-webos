@@ -834,6 +834,56 @@ select {
   overflow-y: auto;
   padding: 20px 16px 80px;
 }
+/* Month scrubber, over the right edge of the grid. Fades in while scrolling. */
+.scrubber {
+  position: absolute;
+  top: 88px; /* clear of the sort button */
+  right: 0;
+  bottom: 24px;
+  width: 64px;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  cursor: pointer;
+}
+.scrubber.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.scrubber-year {
+  position: absolute;
+  right: 14px;
+  transform: translateY(-50%);
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: rgba(10, 10, 10, 0.72);
+  color: var(--fg);
+  font-size: 15px;
+  line-height: 18px;
+}
+.scrubber-cursor {
+  position: absolute;
+  right: 0;
+  width: 12px;
+  height: 3px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.scrubber-date {
+  position: absolute;
+  right: 72px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 8px 16px;
+  border-radius: 20px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 21px;
+  font-weight: 500;
+  white-space: nowrap;
+}
 .bucket {
   /* keep each date section's layout self-contained so loading one bucket
      doesn't force a relayout of sections above/below it. */

@@ -68,6 +68,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
   // position is already intact — only focus needs returning.
   const lastContentFocus = useRef<HTMLElement | null>(null);
   const loadNextRef = useRef<(() => void) | null>(null);
+  const loadPrevRef = useRef<(() => void) | null>(null);
+  const gridKeys = useRef<((code: number) => boolean) | null>(null);
   // Albums-list scroll + focus to restore when returning from an opened album.
   const albumsRestore = useRef<AlbumsRestore | null>(null);
   const viewerRef = useRef(viewer);
@@ -208,6 +210,10 @@ export function Home({ onLogout }: { onLogout: () => void }) {
     loadNextRef.current?.();
   }, []);
 
+  const handleNearStart = useCallback(() => {
+    loadPrevRef.current?.();
+  }, []);
+
   // Stable per-view loaders. Inline lambdas here changed identity on every Home
   // re-render (e.g. a sidebar toggle), which both re-fired PhotoGrid's
   // `[loadBuckets]` effect (a full bucket re-fetch) and defeated the memo below,
@@ -289,9 +295,16 @@ export function Home({ onLogout }: { onLogout: () => void }) {
     }
   }, [viewer, album, sidebarOpen, route, closeViewer]);
 
+  // The mounted grid sees keys first (channel keys jump between months), except
+  // while the sidebar has the remote.
+  const onKey = useCallback(
+    (code: number) => (!sidebarOpen && gridKeys.current?.(code)) || false,
+    [sidebarOpen],
+  );
+
   // disable the grid/sidebar remote handler while an overlay that owns the keys
   // is up — the fullscreen viewer, the logout dialog, or the wallpaper slideshow
-  useRemote({ onBack, onEdge, enabled: !viewer && !confirmLogout && !(accountsAnchor && !accountsHover) && !wpFullscreen });
+  useRemote({ onBack, onEdge, onKey, enabled: !viewer && !confirmLogout && !(accountsAnchor && !accountsHover) && !wpFullscreen });
 
   const navigate = (r: Route) => {
     albumsRestore.current = null;
@@ -383,6 +396,7 @@ export function Home({ onLogout }: { onLogout: () => void }) {
           index={viewer.index}
           onClose={closeViewer}
           onNearEnd={handleNearEnd}
+          onNearStart={handleNearStart}
         />
       )}
 
@@ -495,6 +509,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
                 loadBucket={loadAlbumBucket}
                 onOpen={openViewer}
                 loadNextUnloaded={loadNextRef}
+                loadPrevUnloaded={loadPrevRef}
+                keyHandlerRef={gridKeys}
                 onAssetsChange={handleAssetsChange}
               />
             </div>
@@ -504,6 +520,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
               loadBucket={loadTimelineBucket}
               onOpen={openViewer}
               loadNextUnloaded={loadNextRef}
+              loadPrevUnloaded={loadPrevRef}
+              keyHandlerRef={gridKeys}
               onAssetsChange={handleAssetsChange}
               emptyLabel="No photos yet"
               emptyHint="Upload photos from the Immich mobile or web app and they'll show up here."
@@ -514,6 +532,8 @@ export function Home({ onLogout }: { onLogout: () => void }) {
               loadBucket={loadFavoriteBucket}
               onOpen={openViewer}
               loadNextUnloaded={loadNextRef}
+              loadPrevUnloaded={loadPrevRef}
+              keyHandlerRef={gridKeys}
               onAssetsChange={handleAssetsChange}
               emptyLabel="No favorites yet"
               emptyHint="Open a photo and tap the heart to favorite it. Favorites appear here."
