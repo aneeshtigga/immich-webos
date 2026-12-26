@@ -1,6 +1,6 @@
 {
   "id": "com.immich.webos",
-  "version": "0.15.3",
+  "version": "0.16.0",
   "vendor": "self",
   "type": "web",
   "main": "index.html",
