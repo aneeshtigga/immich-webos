@@ -21,6 +21,8 @@ interface Props {
   onClose: (index: number) => void;
   // called when within 5 of the last loaded asset, so the grid can prefetch the next bucket
   onNearEnd?: () => void;
+  // same at the other end: after a month jump, earlier photos may not be loaded
+  onNearStart?: () => void;
 }
 
 type Quality = 'transcoded' | 'original';
@@ -55,8 +57,23 @@ function clampPan(x: number, y: number, z: number): { x: number; y: number } {
 //
 // On-screen buttons are clickable with the LG magic-remote pointer; the d-pad
 // keeps fixed media semantics rather than moving focus between buttons.
-export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
-  const [i, setI] = useState(index);
+export function Fullscreen({ assets, index, onClose, onNearEnd, onNearStart }: Props) {
+  const [idx, setI] = useState(index);
+  // Photos can load in ahead of the current one, shifting every index. Follow
+  // the photo, not the number, within the same render so it never flickers.
+  let i = idx;
+  const listRef = useRef(assets);
+  if (listRef.current !== assets) {
+    const id = listRef.current[i]?.id;
+    listRef.current = assets;
+    if (id && assets[i]?.id !== id) {
+      const moved = assets.findIndex((a) => a.id === id);
+      if (moved >= 0) {
+        i = moved;
+        setI(moved);
+      }
+    }
+  }
   const [imgSrc, setImgSrc] = useState<string | null>(null);
   const [imgReady, setImgReady] = useState(false);
   const [thumbSrc, setThumbSrc] = useState<string | null>(null);
@@ -163,6 +180,10 @@ export function Fullscreen({ assets, index, onClose, onNearEnd }: Props) {
       onNearEnd();
     }
   }, [i, assets.length, onNearEnd]);
+  const firstId = assets[0]?.id;
+  useEffect(() => {
+    if (i < 5) onNearStart?.();
+  }, [i < 5, firstId, onNearStart]);
 
   // ---- overlay auto-hide ----
   const poke = useCallback(

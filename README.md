@@ -147,7 +147,7 @@ npm install        # patch-package runs automatically via postinstall
 npm run dev        # Vite dev server at http://localhost:5173
 ```
 
-In the browser, the remote is emulated: arrow keys = D-pad, Enter = select, **Esc** = Back.
+In the browser, the remote is emulated: arrow keys = D-pad, Enter = select, **Esc** = Back, Page Up / Page Down = CH+ / CH− (jump between months; hold to jump years).
 
 ### CORS in the dev browser
 

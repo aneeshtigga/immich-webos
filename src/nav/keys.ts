@@ -16,6 +16,8 @@ export const Key = {
   Stop: 413,
   Rewind: 412,
   FastForward: 417,
+  ChannelUp: 33,
+  ChannelDown: 34,
 } as const;
 
 export type Direction = 'left' | 'up' | 'right' | 'down';
