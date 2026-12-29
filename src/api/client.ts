@@ -37,6 +37,7 @@ export interface BucketColumns {
   livePhotoVideoId: (string | null)[];
   fileCreatedAt: string[];
   thumbhash: (string | null)[];
+  originalFileName?: string[];
 }
 
 export interface Album {
@@ -379,6 +380,7 @@ interface AssetResponseDto {
   height?: number;
   livePhotoVideoId?: string | null;
   thumbhash?: string | null; // null when no thumbnail has been generated yet
+  originalFileName?: string;
   exifInfo?: { exifImageWidth?: number; exifImageHeight?: number };
 }
 
@@ -395,6 +397,7 @@ function mapAsset(a: AssetResponseDto): import('./assets').Asset {
     createdAt: a.fileCreatedAt || '',
     livePhotoVideoId: a.livePhotoVideoId ?? null,
     thumbhash: a.thumbhash ?? null,
+    originalFileName: a.originalFileName,
   };
 }
 
@@ -505,6 +508,19 @@ interface AssetInfo {
   orientation: number;
 }
 
+// A slideshow left running for hours would otherwise grow these maps for every
+// asset it ever showed; cap them so the TV heap stays bounded.
+const MAX_META_CACHE = 300;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, val: V, max: number): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
 const infoCache = new Map<string, AssetInfo>();
 
 async function getAssetInfo(id: string): Promise<AssetInfo> {
@@ -525,7 +541,7 @@ async function getAssetInfo(id: string): Promise<AssetInfo> {
     // costs the shot.
     orientation: a.exifInfo?.orientation == null ? 1 : isNaN(raw) ? 0 : raw,
   };
-  infoCache.set(id, info);
+  setBounded(infoCache, id, info, MAX_META_CACHE);
   return info;
 }
 
@@ -576,7 +592,7 @@ export async function getAssetFaces(id: string): Promise<FaceBox[]> {
   } catch {
     /* no faces / endpoint unavailable — center crop */
   }
-  faceCache.set(id, boxes);
+  setBounded(faceCache, id, boxes, MAX_META_CACHE);
   return boxes;
 }
 
